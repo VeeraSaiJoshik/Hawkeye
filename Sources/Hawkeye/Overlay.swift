@@ -26,6 +26,8 @@ final class Model {
 
     var phase: Phase = .hidden
     var query = "" { didSet { layoutBar() } }
+    /// Shown instead of the query when Hawkeye can't run yet (a permission is missing).
+    var notice: String? { didSet { layoutBar() } }
     var searching = false
     var message: String?
     var targets: [Shown] = []
@@ -82,6 +84,7 @@ final class Model {
     /// Clear the query and results, ready for the next command.
     func reset() {
         query = ""
+        notice = nil
         message = nil
         clearResults()
         searching = false
@@ -157,7 +160,7 @@ final class Model {
 
     private func layoutBar() {
         let font = NSFont.systemFont(ofSize: 17, weight: .medium)
-        let text = (query.isEmpty ? "Type to find a button" : query) as NSString
+        let text = (notice ?? (query.isEmpty ? "Type to find a button" : query)) as NSString
         let width = min(max(text.size(withAttributes: [.font: font]).width + 120, 340), 680)
         let height: CGFloat = 50
         bar = CGRect(x: home.midX - width / 2, y: home.minY - 10 - height, width: width, height: height)
@@ -289,14 +292,18 @@ private struct Prompt: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.cyan)
             HStack(spacing: 1) {
-                Text(model.query.isEmpty ? "Type to find a button" : model.query)
-                    .foregroundStyle(model.query.isEmpty ? .secondary : .primary)
+                Text(model.notice ?? (model.query.isEmpty ? "Type to find a button" : model.query))
+                    .foregroundStyle(model.query.isEmpty && model.notice == nil ? .secondary : .primary)
                     .lineLimit(1)
-                Capsule().fill(.cyan).frame(width: 2, height: 20).opacity(blink ? 0.15 : 1)
+                if model.notice == nil {
+                    Capsule().fill(.cyan).frame(width: 2, height: 20).opacity(blink ? 0.15 : 1)
+                }
             }
             .font(.system(size: 17, weight: .medium))
             Spacer(minLength: 8)
-            if model.searching {
+            if model.notice != nil {
+                EmptyView()
+            } else if model.searching {
                 ProgressView().controlSize(.small)
             } else if let message = model.message {
                 Text(message).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)

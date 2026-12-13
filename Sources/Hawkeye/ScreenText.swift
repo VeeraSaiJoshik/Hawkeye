@@ -6,9 +6,6 @@ import Vision
 /// recognition (Vision). This catches text the Accessibility tree doesn't expose: canvases,
 /// images, terminals, and web pages that don't label their controls.
 enum ScreenText {
-    /// Screen Recording permission. macOS only reports a new grant after Hawkeye relaunches.
-    static var allowed: Bool { CGPreflightScreenCaptureAccess() }
-
     static func find(_ query: String, windows: [Walker.Window]) async -> [Target] {
         guard CGPreflightScreenCaptureAccess(),
               let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)

@@ -32,7 +32,11 @@ Press any button on screen from the keyboard.
 open dist/Hawkeye.app
 ```
 
-On first launch, grant two permissions in System Settings → Privacy & Security:
+Hawkeye needs two permissions in System Settings → Privacy & Security. It doesn't ask at launch:
+double tap ⌘ and it asks for whatever is missing. It shows "Turn on Hawkeye in Accessibility",
+raises the macOS prompt and opens the pane. Once Accessibility is on, it goes straight on to
+Screen Recording. Until Accessibility is granted, Hawkeye can't use an event tap, so it reads the
+⌘ key state about 60 times a second instead, which needs no permission.
 - **Accessibility**, to see the keyboard and press controls. Hawkeye starts as soon as it's on.
 - **Screen & System Audio Recording**, for the OCR pass. macOS only applies this grant to a
   fresh launch, so choose **Relaunch Hawkeye** in the menu bar icon after turning it on. Without

@@ -27,6 +27,9 @@ final class KeyTap {
 
     private var tap: CFMachPort?
     private var doubleTap = DoubleTap()
+    /// Until Accessibility is granted there is no event tap; the ⌘ key is polled instead.
+    private var poll: Timer?
+    private var lastFlags: (command: Bool, others: Bool) = (false, false)
     /// Keys whose keyDown was dropped: their keyUp is dropped too.
     private var eaten: Set<Int> = []
 
@@ -40,9 +43,31 @@ final class KeyTap {
                                           userInfo: Unmanaged.passUnretained(self).toOpaque())
         else { return false }
         self.tap = tap
+        poll?.invalidate()
+        poll = nil
         CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
         return true
+    }
+
+    /// Watch for the ⌘ double tap without an event tap, by reading the modifier state about
+    /// 60 times a second. Reading it needs no permission, so the double tap can ask for one.
+    func watchWithoutAccess() {
+        guard !running, poll == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.sample() }
+        RunLoop.main.add(timer, forMode: .common)
+        poll = timer
+    }
+
+    private func sample() {
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        let now = (command: flags.contains(.maskCommand),
+                   others: !flags.intersection([.maskShift, .maskControl, .maskAlternate]).isEmpty)
+        guard now != lastFlags else { return }
+        lastFlags = now
+        let input = DoubleTap.Input.modifiers(command: now.command, others: now.others,
+                                              time: ProcessInfo.processInfo.systemUptime)
+        if doubleTap.handle(input) { onActivate() }
     }
 
     fileprivate func receive(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {

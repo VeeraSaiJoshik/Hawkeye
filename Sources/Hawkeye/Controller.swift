@@ -15,11 +15,58 @@ final class Controller {
     private var navLoading = false
 
     init() {
-        tap.onActivate = { [weak self] in self?.open() }
+        tap.onActivate = { [weak self] in self?.activate() }
         tap.onCommand = { [weak self] command in self?.handle(command) }
     }
 
     var isOpen: Bool { model.phase != .hidden && model.phase != .leaving }
+    /// Screen Recording is asked for once per launch, not on every double tap.
+    private var askedForScreen = false
+    /// Set when the double tap asked for Accessibility, so Screen Recording is asked for next.
+    private(set) var settingUp = false
+
+    /// The ⌘ double tap. Missing permissions are asked for first: Accessibility (without it
+    /// nothing works), then Screen Recording (without it there is no OCR).
+    func activate() {
+        guard Permissions.accessibility, tap.running else {
+            settingUp = true
+            notice("Turn on Hawkeye in Accessibility")
+            Permissions.requestAccessibility()
+            return
+        }
+        open()
+        askForScreenRecording()
+    }
+
+    /// After Accessibility comes on: continue with Screen Recording if it is missing.
+    func accessibilityGranted() {
+        guard settingUp else { return }
+        settingUp = false
+        askForScreenRecording()
+    }
+
+    private func askForScreenRecording() {
+        guard !Permissions.screenRecording, !askedForScreen else { return }
+        askedForScreen = true
+        if isOpen { model.message = "OCR needs Screen Recording" }
+        Permissions.requestScreenRecording()
+    }
+
+    /// A bubble with one line of text that closes by itself, for when Hawkeye can't run yet.
+    private func notice(_ text: String) {
+        guard !isOpen else { return }
+        closing?.cancel()
+        model.begin(on: NSScreen.main ?? NSScreen.screens[0])
+        model.notice = text
+        overlay.show(model)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [model] in
+            if model.phase == .emerging { model.phase = .typing }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+            guard let self, self.model.notice == text, self.isOpen else { return }
+            self.close()
+        }
+    }
 
     func open() {
         guard !isOpen else { return }
@@ -92,7 +139,7 @@ final class Controller {
             guard let self, self.model.searching else { return }
             self.model.searching = false
             if self.model.targets.isEmpty {
-                self.model.message = ScreenText.allowed ? "No match on screen" : "No match · OCR needs Screen Recording"
+                self.model.message = Permissions.screenRecording ? "No match on screen" : "No match · OCR needs Screen Recording"
                 self.model.shakes += 1
             }
         })

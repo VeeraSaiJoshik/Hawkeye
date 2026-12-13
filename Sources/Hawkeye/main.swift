@@ -29,11 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
 
         if demo == nil {
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
+            // Without Accessibility, the ⌘ double tap still works: it asks for what is missing.
             startWhenTrusted()
-            // Screen Recording lets each search also read on-screen text with OCR.
-            if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
         }
 
         if let demo {
@@ -55,10 +52,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func startWhenTrusted() {
         if AXIsProcessTrusted() && controller.tap.start() { return }
+        controller.tap.watchWithoutAccess()
         poll?.invalidate()
-        poll = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] timer in
+        poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
             guard let self, AXIsProcessTrusted(), self.controller.tap.start() else { return }
             timer.invalidate()
+            self.controller.accessibilityGranted()
         }
     }
 
@@ -68,16 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ? (controller.tap.running ? "Accessibility access granted" : "Starting keyboard watcher…")
             : "Grant Accessibility Access…"
         access.isEnabled = !trusted
-        let recording = ScreenText.allowed
+        let recording = Permissions.screenRecording
         screen.title = recording ? "Screen Recording granted (OCR on)" : "Allow Screen Recording for OCR…"
         screen.isEnabled = !recording
     }
 
-    @objc func requestScreen() {
-        CGRequestScreenCaptureAccess()
-        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
-        NSWorkspace.shared.open(url)
-    }
+    @objc func requestScreen() { Permissions.requestScreenRecording() }
 
     /// macOS applies a new Screen Recording grant only to a fresh launch.
     @objc func relaunch() {
@@ -95,10 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.controller.open() }
     }
 
-    @objc func requestAccess() {
-        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-        NSWorkspace.shared.open(url)
-    }
+    @objc func requestAccess() { Permissions.requestAccessibility() }
 }
 
 /// `Hawkeye --dump <word>`: print the ranked matches and exit, without any UI.
