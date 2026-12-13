@@ -1,14 +1,18 @@
 import AppKit
 import ApplicationServices
 
-/// Hawkeye mode: double tap ⌘ → type a word → Return → Tab through matches → Return presses,
-/// then the bubble returns for the next command until Esc.
+/// Hawkeye mode: double tap ⌘ → type a word → Return → Tab through matches (or arrow to any
+/// nearby control) → Return presses, then the bubble returns for the next command until Esc.
 final class Controller {
     let tap = KeyTap()
     let model = Model()
     private let overlay = Overlay()
     private let search = Search()
     private var closing: DispatchWorkItem?
+    /// Every visible control of the window the arrows are moving in, fetched on the first arrow.
+    private var navWindow: AXUIElement?
+    private var navItems: [Target] = []
+    private var navLoading = false
 
     init() {
         tap.onActivate = { [weak self] in self?.open() }
@@ -42,8 +46,10 @@ final class Controller {
             model.message = nil
         case (.typing, .submit):
             submit()
-        case (.typing, .next), (.typing, .previous):
+        case (.typing, .next), (.typing, .previous), (.typing, .arrow):
             if !model.targets.isEmpty { model.phase = .targeting }
+        case (.targeting, .arrow(let direction)):
+            step(direction)
         case (.targeting, .next):
             model.move(1)
         case (.targeting, .previous):
@@ -75,6 +81,7 @@ final class Controller {
         let query = model.query.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return }
         model.clearResults()
+        forgetControls()
         model.message = nil
         model.searching = true
         search.run(query, found: { [weak self] matches in
@@ -85,7 +92,7 @@ final class Controller {
             guard let self, self.model.searching else { return }
             self.model.searching = false
             if self.model.targets.isEmpty {
-                self.model.message = "No match on screen"
+                self.model.message = ScreenText.allowed ? "No match on screen" : "No match · OCR needs Screen Recording"
                 self.model.shakes += 1
             }
         })
@@ -98,12 +105,47 @@ final class Controller {
         search.cancel()
         model.searching = false
         model.phase = .pressing
+        forgetControls() // the press may change what is on screen
         Presser.press(target)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [model] in
             guard model.phase == .pressing else { return }
             model.reset()
             model.phase = .typing
         }
+    }
+
+    /// Move the ring to the nearest control that way, in the same window. Menu commands have
+    /// no window, so there the arrows step through the matches instead.
+    private func step(_ direction: Nav.Direction) {
+        guard let from = model.current?.target else { return }
+        guard from.kind != .menu, let window = from.window else {
+            model.move(direction == .down || direction == .right ? 1 : -1)
+            return
+        }
+        if let navWindow, CFEqual(navWindow, window) { return land(direction, from: from) }
+        guard !navLoading else { return }
+        navLoading = true
+        search.controls(in: window) { [weak self] items in
+            guard let self else { return }
+            self.navLoading = false
+            self.navWindow = window
+            self.navItems = items
+            guard self.model.phase == .targeting, self.model.current?.target.frame == from.frame else { return }
+            self.land(direction, from: from)
+        }
+    }
+
+    private func land(_ direction: Nav.Direction, from: Target) {
+        guard let i = Nav.pick(from: from.frame, direction, among: navItems.map(\.frame)) else {
+            model.shakes += 1 // nothing further that way
+            return
+        }
+        model.land(on: navItems[i])
+    }
+
+    private func forgetControls() {
+        navWindow = nil
+        navItems = []
     }
 
     func close() {

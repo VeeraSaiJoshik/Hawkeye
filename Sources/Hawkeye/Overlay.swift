@@ -5,7 +5,7 @@ import SwiftUI
 /// A match placed on screen, in Cocoa coordinates (bottom-left origin).
 struct Shown: Identifiable {
     let id: Int
-    let target: Target
+    var target: Target
     let rect: CGRect
     let icon: NSImage?
 
@@ -30,6 +30,8 @@ final class Model {
     var message: String?
     var targets: [Shown] = []
     var selected = 0
+    /// A control reached with the arrow keys. It need not be a match; Tab returns to the matches.
+    var focus: Shown?
     var shakes = 0
     /// Set once Tab moves the selection; until then, a better match arriving takes the lead.
     private var moved = false
@@ -39,7 +41,7 @@ final class Model {
     private(set) var hasNotch = false
     private(set) var bar = CGRect.zero
 
-    var current: Shown? { targets.indices.contains(selected) ? targets[selected] : nil }
+    var current: Shown? { focus ?? (targets.indices.contains(selected) ? targets[selected] : nil) }
 
     var bubble: CGRect {
         switch phase {
@@ -88,36 +90,69 @@ final class Model {
     func clearResults() {
         targets = []
         selected = 0
+        focus = nil
         moved = false
     }
 
-    /// Merge newly found matches, keeping z-order rank and the order each source gave.
-    /// OCR text that sits on a control already found is dropped in favour of the control.
+    /// Merge newly found matches. A control found twice (by its label and by OCR) is kept
+    /// once; plain OCR text on a control that hugs it is folded into that control, which then
+    /// counts as visible text. Order: tier, then window, then match quality, then arrival.
     func add(_ matches: [Target]) {
         var list = targets
-        for match in matches where match.kind != .text {
-            list.removeAll { $0.target.kind == .text && Self.covers(match.frame, $0.target.frame) }
-        }
         for match in matches {
-            if match.kind == .text && list.contains(where: { Self.covers($0.target.frame, match.frame) }) { continue }
+            if let element = match.element,
+               let i = list.firstIndex(where: { $0.target.element.map { CFEqual($0, element) } ?? false }) {
+                list[i].target.tier = min(list[i].target.tier, match.tier)
+                list[i].target.quality = max(list[i].target.quality, match.quality)
+                continue
+            }
+            if match.kind == .text, let i = list.firstIndex(where: { Self.hugs($0.target, match.frame) }) {
+                list[i].target.tier = .text
+                list[i].target.quality = max(list[i].target.quality, match.quality)
+                continue
+            }
+            if match.kind != .text {
+                list.removeAll { $0.target.kind == .text && Self.hugs(match, $0.target.frame) }
+            }
             list.append(Shown(id: nextID, target: match))
             nextID += 1
         }
-        let keep = current?.id
-        targets = list.enumerated()
-            .sorted { ($0.element.target.rank, $0.offset) < ($1.element.target.rank, $1.offset) }
-            .map(\.element)
+        let keep = targets.indices.contains(selected) ? targets[selected].id : nil
+        targets = list.sorted { a, b in
+            let x = a.target, y = b.target
+            if x.tier != y.tier { return x.tier < y.tier }
+            if x.rank != y.rank { return x.rank < y.rank }
+            if x.quality != y.quality { return x.quality > y.quality }
+            return a.id < b.id
+        }
         selected = moved ? (targets.firstIndex { $0.id == keep } ?? 0) : 0
     }
 
+    /// Tab: the next match, leaving any control reached with the arrows.
     func move(_ step: Int) {
         guard !targets.isEmpty else { return }
         moved = true
+        if focus != nil {
+            focus = nil
+            if step > 0 { return } // back to the match the arrows started from
+        }
         selected = (selected + step + targets.count) % targets.count
     }
 
-    private static func covers(_ outer: CGRect, _ inner: CGRect) -> Bool {
-        outer.insetBy(dx: -4, dy: -4).contains(CGPoint(x: inner.midX, y: inner.midY))
+    /// Arrows: put the ring on any control.
+    func land(on target: Target) {
+        moved = true
+        focus = Shown(id: nextID, target: target)
+        nextID += 1
+    }
+
+    /// A control with the text drawn on it: it holds the text's center and is no more than a
+    /// few lines tall, so a big clickable panel doesn't swallow every word inside it.
+    private static func hugs(_ control: Target, _ text: CGRect) -> Bool {
+        guard control.kind != .text, control.kind != .menu else { return false }
+        let frame = control.frame
+        return frame.insetBy(dx: -4, dy: -4).contains(CGPoint(x: text.midX, y: text.midY))
+            && frame.height <= max(text.height * 3, 64)
     }
 
     private func layoutBar() {
@@ -284,8 +319,7 @@ private struct Outline: View {
         let shape = RoundedRectangle(cornerRadius: min(9, rect.height / 2 + 3), style: .continuous)
         shape.fill(Color.cyan.opacity(0.08))
             .overlay(
-                shape.strokeBorder(Color.white.opacity(0.9),
-                                   style: StrokeStyle(lineWidth: 1.5, dash: shown.target.occluded ? [4, 3] : []))
+                shape.strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5)
             )
             .shadow(color: .black.opacity(0.45), radius: 3)
             .frame(width: rect.width + 8, height: rect.height + 6)
@@ -307,22 +341,29 @@ private struct Chip: View {
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .frame(maxWidth: 300, alignment: .leading)
-                Text(shown.target.detail
-                     ?? (shown.target.occluded ? "\(shown.target.appName) · behind another window" : shown.target.appName))
+                Text(shown.target.detail ?? subtitle)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
             Divider().frame(height: 22)
-            Text("\(model.selected + 1) of \(model.targets.count)\(model.searching ? "+" : "")")
+            Text(model.focus != nil ? "←↑↓→" : "\(model.selected + 1) of \(model.targets.count)\(model.searching ? "+" : "")")
                 .font(.system(size: 12, weight: .semibold).monospacedDigit())
                 .foregroundStyle(.secondary)
-            Text("⇥  ↩  esc")
+            Text("⇥  ←↑↓→  ↩  esc")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .glassEffect(.regular, in: Capsule())
+    }
+
+    private var subtitle: String {
+        let role = shown.target.role.hasPrefix("AX") ? String(shown.target.role.dropFirst(2)) : shown.target.role
+        switch shown.target.tier {
+        case .icon: return "\(shown.target.appName) · icon labelled for accessibility"
+        default: return model.focus != nil ? "\(shown.target.appName) · \(role)" : shown.target.appName
+        }
     }
 }
 

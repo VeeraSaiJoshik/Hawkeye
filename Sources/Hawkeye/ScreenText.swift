@@ -6,6 +6,9 @@ import Vision
 /// recognition (Vision). This catches text the Accessibility tree doesn't expose: canvases,
 /// images, terminals, and web pages that don't label their controls.
 enum ScreenText {
+    /// Screen Recording permission. macOS only reports a new grant after Hawkeye relaunches.
+    static var allowed: Bool { CGPreflightScreenCaptureAccess() }
+
     static func find(_ query: String, windows: [Walker.Window]) async -> [Target] {
         guard CGPreflightScreenCaptureAccess(),
               let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -54,13 +57,63 @@ enum ScreenText {
                 // The frontmost window under the text is the one showing it.
                 let owner = windows.filter { $0.frame.contains(center) }.min { $0.cgIndex < $1.cgIndex }
                 let name = owner?.appName ?? front?.localizedName ?? "Screen"
+                let text = line.trimmingCharacters(in: .whitespaces)
+                // Text on a button, link or row becomes that control, so it is pressed (not just
+                // clicked) and the arrow keys can move on from it.
+                if found.count < 40, let control = control(at: center, word: rect) {
+                    found.append(Target(element: control.element, window: owner?.element,
+                                        pid: owner?.pid ?? control.pid, appName: name, label: text,
+                                        role: control.role, frame: control.frame, rank: owner?.rank ?? 1_000_000,
+                                        quality: hit.quality, kind: .control, tier: .text))
+                    continue
+                }
                 found.append(Target(element: nil, window: owner?.element,
                                     pid: owner?.pid ?? front?.processIdentifier ?? 0, appName: name,
-                                    label: line.trimmingCharacters(in: .whitespaces), role: "Text",
+                                    label: text, role: "Text",
                                     frame: rect.insetBy(dx: -3, dy: -2), rank: owner?.rank ?? 1_000_000,
-                                    quality: hit.quality, kind: .text, detail: "Text on screen · \(name)"))
+                                    quality: hit.quality, kind: .text, tier: .text,
+                                    detail: "Text on screen · \(name)"))
             }
         }
         return found
+    }
+
+    private static let stopRoles: Set<String> = ["AXWindow", "AXApplication", "AXWebArea", "AXScrollArea",
+                                                 "AXTable", "AXOutline", "AXList", "AXSplitGroup"]
+
+    /// The control drawn under a word: the element there, or the nearest pressable ancestor that
+    /// still hugs the word (one line tall, not a whole panel).
+    private static func control(at point: CGPoint, word: CGRect) -> (element: AXUIElement, role: String, frame: CGRect, pid: pid_t)? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.25)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+              var node = hit else { return nil }
+        var pid: pid_t = 0
+        AXUIElementGetPid(node, &pid)
+        guard pid != getpid() else { return nil }
+        for _ in 0..<6 {
+            let role = Walker.attribute(node, "AXRole") as? String ?? ""
+            if stopRoles.contains(role) { return nil }
+            guard let frame = Walker.frame(node) else { return nil }
+            // Some apps (Dia's sidebar, for one) answer a hit test with a neighbouring element.
+            // Only a control actually drawn around the word counts.
+            guard frame.insetBy(dx: -4, dy: -4).contains(point) else {
+                guard let parent = Walker.element(Walker.attribute(node, "AXParent")) else { return nil }
+                node = parent
+                continue
+            }
+            let tight = frame.height <= max(word.height * 3, 64) && frame.width <= 700
+            if !tight { return nil }
+            var names: CFArray?
+            let pressable = AXUIElementCopyActionNames(node, &names) == .success
+                && (names as? [String] ?? []).contains("AXPress")
+            if Walker.controlRoles.contains(role) || Walker.rowRoles.contains(role) || pressable && role != "AXStaticText" {
+                return (node, role.isEmpty ? "AXGroup" : role, frame, pid)
+            }
+            guard let parent = Walker.element(Walker.attribute(node, "AXParent")) else { return nil }
+            node = parent
+        }
+        return nil
     }
 }

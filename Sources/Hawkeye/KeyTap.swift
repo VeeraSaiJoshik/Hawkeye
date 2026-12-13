@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 
 enum KeyCommand: Equatable {
-    case type(String), backspace, clear, next, previous, submit, cancel
+    case type(String), backspace, clear, next, previous, submit, cancel, arrow(Nav.Direction)
 }
 
 private func tapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType,
@@ -91,8 +91,10 @@ final class KeyTap {
         case 53: onCommand(.cancel)                          // esc
         case 36, 76: onCommand(.submit)                      // return, enter
         case 48: onCommand(shift ? .previous : .next)        // tab
-        case 124, 125: onCommand(.next)                      // → ↓
-        case 123, 126: onCommand(.previous)                  // ← ↑
+        case 123: onCommand(.arrow(.left))
+        case 124: onCommand(.arrow(.right))
+        case 125: onCommand(.arrow(.down))
+        case 126: onCommand(.arrow(.up))
         case 51: onCommand(option ? .clear : .backspace)     // delete
         default:
             if let text = NSEvent(cgEvent: event)?.characters,

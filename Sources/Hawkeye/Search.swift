@@ -4,6 +4,12 @@ import ApplicationServices
 /// One pressable thing whose label matches the query.
 struct Target {
     enum Kind { case control, menu, text }
+    /// Match order: words you can read on screen first, then icons known only by their
+    /// accessibility label or tooltip, then commands hidden in the menu bar.
+    enum Tier: Int, Comparable {
+        case text, icon, menu
+        static func < (a: Tier, b: Tier) -> Bool { a.rawValue < b.rawValue }
+    }
 
     /// The control or menu item. Nil for text found by OCR, which is clicked instead.
     let element: AXUIElement?
@@ -19,7 +25,7 @@ struct Target {
     let rank: Int
     var quality: Int
     var kind: Kind = .control
-    var occluded = false
+    var tier: Tier = .text
     /// The menu path and shortcut, or where OCR text was found.
     var detail: String? = nil
 }
@@ -83,9 +89,11 @@ enum Match {
         return text + key.uppercased()
     }
 
-    /// Front window first; inside a window, better matches, real controls, then reading order.
+    /// Visible text before icons before menu commands; then front window first; inside a
+    /// window, better matches, real controls, then reading order.
     static func ordered(_ targets: [Target]) -> [Target] {
         targets.sorted { a, b in
+            if a.tier != b.tier { return a.tier < b.tier }
             if a.rank != b.rank { return a.rank < b.rank }
             if a.quality != b.quality { return a.quality > b.quality }
             let ca = Walker.controlRoles.contains(a.role), cb = Walker.controlRoles.contains(b.role)
@@ -93,6 +101,41 @@ enum Match {
             if abs(a.frame.minY - b.frame.minY) > 4 { return a.frame.minY < b.frame.minY }
             return a.frame.minX < b.frame.minX
         }
+    }
+}
+
+/// Arrow-key movement between controls, by position on screen.
+enum Nav {
+    enum Direction { case up, down, left, right }
+
+    /// The control to move to from `from`, or nil when nothing lies that way. Controls lined up
+    /// with the current one (sharing a row for ←/→, a column for ↑/↓) win over nearer ones that
+    /// are not; among those, the nearest center wins.
+    static func pick(from: CGRect, _ direction: Direction, among candidates: [CGRect]) -> Int? {
+        let center = CGPoint(x: from.midX, y: from.midY)
+        var best: (index: Int, score: CGFloat)?
+        for (index, c) in candidates.enumerated() {
+            // Skip the control itself and anything wrapped around it (its row, its group).
+            if c.contains(center) { continue }
+            let along: CGFloat, gap: CGFloat, offset: CGFloat
+            switch direction {
+            case .right: along = c.midX - from.midX
+            case .left: along = from.midX - c.midX
+            case .down: along = c.midY - from.midY
+            case .up: along = from.midY - c.midY
+            }
+            guard along > 1 else { continue }
+            if direction == .left || direction == .right {
+                gap = max(0, c.minY - from.maxY, from.minY - c.maxY)
+                offset = abs(c.midY - from.midY)
+            } else {
+                gap = max(0, c.minX - from.maxX, from.minX - c.maxX)
+                offset = abs(c.midX - from.midX)
+            }
+            let score = (gap > 0 ? 100_000 : 0) + along + 2 * gap + 0.2 * offset
+            if best == nil || score < best!.score { best = (index, score) }
+        }
+        return best?.index
     }
 }
 
@@ -138,14 +181,18 @@ final class Walker {
     }
 
     let query: String
+    /// Collect every visible control instead of matches, for arrow-key movement.
+    private let everything: Bool
     private let deadline: Date
     private var cgFrames: [(index: Int, frame: CGRect)] = []
+    private var displays: [CGRect] = []
     private var seen: Set<ElementKey> = []
     private var nodes = 0
     private var stopped = false
 
-    init(query: String, budget: TimeInterval = 3) {
+    init(query: String, everything: Bool = false, budget: TimeInterval = 3) {
         self.query = query
+        self.everything = everything
         deadline = Date().addingTimeInterval(budget)
     }
 
@@ -177,6 +224,9 @@ final class Walker {
             listed.append((pid, frame, index))
         }
         cgFrames = listed.map { ($0.index, $0.frame) }
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16), count: UInt32 = 0
+        CGGetActiveDisplayList(16, &ids, &count)
+        displays = ids.prefix(Int(count)).map { CGDisplayBounds($0) }
 
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         var pids: [pid_t] = front.map { [$0] } ?? []
@@ -196,6 +246,8 @@ final class Walker {
                           $0.pid == pid && !used.contains($0.index) && Self.close($0.frame, frame)
                       }) else { continue } // minimized, hidden, or on another Space
                 used.insert(match.index)
+                // A window buried under others shows nothing to press.
+                guard showsAnything(frame, cgIndex: match.index) else { continue }
                 var rank = match.index
                 if pid == front {
                     rank -= 100_000
@@ -208,7 +260,8 @@ final class Walker {
         return result.sorted { $0.rank < $1.rank }
     }
 
-    /// Matching targets in one window, best first.
+    /// Matching targets in one window, best first. Only what can be seen counts: a target
+    /// whose center is under another window, or off every display, is left out.
     func scan(_ window: Window) -> [Target] {
         guard Date() < deadline else { return [] }
         var found: [Target] = []
@@ -216,11 +269,27 @@ final class Walker {
         nodes = 0
         stopped = false
         walk(window.element, depth: 0, clip: window.frame, ancestor: nil, in: window, budget: budget, into: &found)
-        for i in found.indices {
-            let center = CGPoint(x: found[i].frame.midX, y: found[i].frame.midY)
-            found[i].occluded = cgFrames.contains { $0.index < window.cgIndex && $0.frame.contains(center) }
-        }
+        found.removeAll { !visible(CGPoint(x: $0.frame.midX, y: $0.frame.midY), cgIndex: window.cgIndex) }
         return Match.ordered(found)
+    }
+
+    /// True when the point is on a display and no window in front of this one covers it.
+    func visible(_ point: CGPoint, cgIndex: Int) -> Bool {
+        displays.contains { $0.contains(point) }
+            && !cgFrames.contains { $0.index < cgIndex && $0.frame.contains(point) }
+    }
+
+    /// Samples a grid over the window: false when every point is covered or off screen.
+    private func showsAnything(_ frame: CGRect, cgIndex: Int) -> Bool {
+        let steps = 7
+        for i in 0..<steps {
+            for j in 0..<steps {
+                let point = CGPoint(x: frame.minX + frame.width * (CGFloat(i) + 0.5) / CGFloat(steps),
+                                    y: frame.minY + frame.height * (CGFloat(j) + 0.5) / CGFloat(steps))
+                if visible(point, cgIndex: cgIndex) { return true }
+            }
+        }
+        return false
     }
 
     private func walk(_ element: AXUIElement, depth: Int, clip: CGRect, ancestor: Ancestor?,
@@ -241,20 +310,27 @@ final class Walker {
         // Scrolled away or outside the window: nothing below is visible either.
         if sized && !frame.intersects(clip) { return }
 
-        var names = [values[2], values[3], values[4]].compactMap { $0 as? String }.filter { !$0.isEmpty }
-        if (values[2] as? String ?? "").isEmpty && (values[3] as? String ?? "").isEmpty {
+        // Each name with whether it is drawn as text (a title, a value, a placeholder) or only
+        // describes an icon (its accessibility label or tooltip). Static text draws its label.
+        let described: Target.Tier = role == "AXStaticText" ? .text : .icon
+        var names: [(text: String, tier: Target.Tier)] = [(values[2], Target.Tier.text), (values[3], described),
+                                                          (values[4], .icon)]
+            .compactMap { value, tier in (value as? String).flatMap { $0.isEmpty ? nil : ($0, tier) } }
+        if !everything, (values[2] as? String ?? "").isEmpty && (values[3] as? String ?? "").isEmpty {
             if role == "AXStaticText" || role == "AXPopUpButton" {
-                if let value = Self.attribute(element, "AXValue") as? String, !value.isEmpty { names.insert(value, at: 0) }
+                if let value = Self.attribute(element, "AXValue") as? String, !value.isEmpty { names.insert((value, .text), at: 0) }
             } else if Self.textRoles.contains(role) && role != "AXTextArea" {
-                if let hint = Self.attribute(element, "AXPlaceholderValue") as? String, !hint.isEmpty { names.append(hint) }
+                if let hint = Self.attribute(element, "AXPlaceholderValue") as? String, !hint.isEmpty { names.append((hint, .text)) }
             }
         }
-        let label = names.first ?? ""
-        // Whichever name matches best: the visible title, an icon's label, or its tooltip.
-        var matched = label, quality = 0
-        for name in names {
-            let score = Match.quality(name, query)
-            if score > quality { (matched, quality) = (name, score) }
+        let label = names.first?.text ?? ""
+        // Whichever name matches best, preferring visible text on a tie.
+        var matched = label, quality = 0, tier = Target.Tier.text
+        for name in names where !everything {
+            let score = Match.quality(name.text, query)
+            if score > quality || score == quality && score > 0 && name.tier < tier {
+                (matched, quality, tier) = (name.text, score, name.tier)
+            }
         }
 
         let effectiveRole = subrole == "AXSearchField" ? "AXSearchField" : role
@@ -265,15 +341,22 @@ final class Walker {
             nextAncestor = Ancestor(element: element, role: effectiveRole, label: label, frame: frame)
         }
 
-        if quality > 0, sized, frame.intersects(clip) {
+        if everything {
+            // Every control a press could reach; cells are left to their rows.
+            if (isControl || role == "AXRow") && sized && frame.intersects(clip) {
+                add(element, role: effectiveRole, label: label, frame: frame, quality: 0, tier: .text,
+                    in: window, into: &found)
+            }
+        } else if quality > 0, sized, frame.intersects(clip) {
             if isControl || isRow {
-                add(element, role: effectiveRole, label: matched, frame: frame, quality: quality, in: window, into: &found)
+                add(element, role: effectiveRole, label: matched, frame: frame, quality: quality, tier: tier,
+                    in: window, into: &found)
             } else if let ancestor, ancestor.frame.intersects(clip) {
                 add(ancestor.element, role: ancestor.role, label: ancestor.label.isEmpty ? matched : ancestor.label,
-                    frame: ancestor.frame, quality: quality, in: window, into: &found)
+                    frame: ancestor.frame, quality: quality, tier: tier, in: window, into: &found)
             } else if let pressable = Self.pressable(from: element) {
                 add(pressable.element, role: pressable.role, label: matched, frame: pressable.frame,
-                    quality: quality, in: window, into: &found)
+                    quality: quality, tier: tier, in: window, into: &found)
             }
         }
 
@@ -292,20 +375,31 @@ final class Walker {
     }
 
     private func add(_ element: AXUIElement, role: String, label: String, frame: CGRect, quality: Int,
-                     in window: Window, into found: inout [Target]) {
+                     tier: Target.Tier, in window: Window, into found: inout [Target]) {
         let key = ElementKey(element: element)
         if seen.contains(key) {
-            // Keep the best label quality for a control matched through several texts.
-            if let i = found.firstIndex(where: { $0.element.map { CFEqual($0, element) } ?? false }),
-               found[i].quality < quality {
-                found[i].quality = quality
+            // A control matched through several texts keeps its best quality, and counts as
+            // text if any of them is drawn (a button's visible caption beats its icon label).
+            if let i = found.firstIndex(where: { $0.element.map { CFEqual($0, element) } ?? false }) {
+                found[i].quality = max(found[i].quality, quality)
+                found[i].tier = min(found[i].tier, tier)
             }
             return
         }
         seen.insert(key)
         found.append(Target(element: element, window: window.element, pid: window.pid, appName: window.appName,
                             label: label.trimmingCharacters(in: .whitespacesAndNewlines), role: role, frame: frame,
-                            rank: window.rank, quality: quality))
+                            rank: window.rank, quality: quality, tier: tier))
+    }
+
+    /// Every visible control in a window, for moving between them with the arrow keys.
+    func controls(_ window: Window) -> [Target] {
+        var found: [Target] = []
+        nodes = 0
+        stopped = false
+        walk(window.element, depth: 0, clip: window.frame, ancestor: nil, in: window,
+             budget: Date().addingTimeInterval(1.5), into: &found)
+        return found.filter { visible(CGPoint(x: $0.frame.midX, y: $0.frame.midY), cgIndex: window.cgIndex) }
     }
 
     /// Enabled commands in an app's menu bar whose titles match, searched through submenus.
@@ -349,7 +443,7 @@ final class Walker {
                 let keys = Match.shortcut(values[2] as? String ?? "", modifiers: values[3] as? Int ?? 0)
                 found.append(Target(element: item, window: nil, pid: pid, appName: appName, label: title,
                                     role: "AXMenuItem", frame: barFrame, rank: Self.menuRank, quality: quality,
-                                    kind: .menu,
+                                    kind: .menu, tier: .menu,
                                     detail: "Menu: " + path.joined(separator: " › ") + (keys.isEmpty ? "" : "   " + keys)))
             }
         }
@@ -447,4 +541,13 @@ final class Search {
     }
 
     func cancel() { generation += 1 }
+
+    /// Every visible control in one window, for the arrow keys.
+    func controls(in window: AXUIElement, done: @escaping ([Target]) -> Void) {
+        queue.async {
+            let walker = Walker(query: "", everything: true)
+            let items = walker.windows().first { CFEqual($0.element, window) }.map { walker.controls($0) } ?? []
+            DispatchQueue.main.async { done(items) }
+        }
+    }
 }

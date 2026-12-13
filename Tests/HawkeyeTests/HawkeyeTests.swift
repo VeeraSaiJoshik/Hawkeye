@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 @testable import Hawkeye
 
@@ -54,10 +55,46 @@ private func run(_ inputs: [DoubleTap.Input]) -> [Int] {
         #expect(Match.occurrences(of: "chat", in: "Chat").map(\.quality) == [3])
     }
 
+    @Test func visibleTextComesBeforeIconsAndMenusWhateverTheWindow() {
+        func target(_ label: String, rank: Int, tier: Target.Tier) -> Target {
+            Target(element: nil, window: nil, pid: 0, appName: "", label: label, role: "AXButton",
+                   frame: .zero, rank: rank, quality: 3, tier: tier)
+        }
+        let order = Match.ordered([target("menu", rank: -150_000, tier: .menu),
+                                   target("front icon", rank: -200_000, tier: .icon),
+                                   target("back text", rank: 7, tier: .text),
+                                   target("front text", rank: -200_000, tier: .text)]).map(\.label)
+        #expect(order == ["front text", "back text", "front icon", "menu"])
+    }
+
     @Test func menuShortcutsReadLikeTheMenu() {
         #expect(Match.shortcut("t", modifiers: 0) == "⌘T")
         #expect(Match.shortcut("S", modifiers: 1) == "⇧⌘S")
         #expect(Match.shortcut("E", modifiers: 4) == "⌃⌘E")
         #expect(Match.shortcut("", modifiers: 0) == "")
+    }
+}
+
+@Suite struct NavTests {
+    /// A 3×3 grid of 40×20 buttons, 60 apart.
+    private let grid = (0..<9).map { CGRect(x: 60 * ($0 % 3), y: 60 * ($0 / 3), width: 40, height: 20) }
+
+    @Test func arrowsMoveToTheNeighbourInLine() {
+        let middle = grid[4]
+        #expect(Nav.pick(from: middle, .right, among: grid) == 5)
+        #expect(Nav.pick(from: middle, .left, among: grid) == 3)
+        #expect(Nav.pick(from: middle, .down, among: grid) == 7)
+        #expect(Nav.pick(from: middle, .up, among: grid) == 1)
+    }
+
+    @Test func lineBeatsNearnessAndEdgesStop() {
+        // A far button in the same row wins over a near one just below it.
+        let row = [CGRect(x: 400, y: 0, width: 40, height: 20), CGRect(x: 50, y: 30, width: 40, height: 20)]
+        #expect(Nav.pick(from: CGRect(x: 0, y: 0, width: 40, height: 20), .right, among: row) == 0)
+        // Nothing in line: the nearest one that way still counts.
+        #expect(Nav.pick(from: grid[0], .right, among: [grid[4]]) == 0)
+        // Nothing that way at all, and the row wrapped around the button is not a neighbour.
+        #expect(Nav.pick(from: grid[2], .right, among: grid) == nil)
+        #expect(Nav.pick(from: grid[0], .down, among: [CGRect(x: -10, y: -10, width: 300, height: 40)]) == nil)
     }
 }

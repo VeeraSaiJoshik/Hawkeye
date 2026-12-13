@@ -5,16 +5,22 @@ Press any button on screen from the keyboard.
 1. **Double tap ⌘** (either side). A glass bubble grows out of the notch (or drops from the
    menu bar on displays without one).
 2. **Type a word** and press **Return**, e.g. `save`.
-3. The bubble flies to the best match. **Tab** / **Shift-Tab** (or the arrow keys) move it
-   between matches. Matches come from three places:
-   - controls in on-screen windows, matched by their title, their accessibility label (what an
-     icon-only button is called for VoiceOver) or their tooltip;
-   - the frontmost app's **menu bar commands**, through every submenu (the chip shows the menu
-     path and shortcut, e.g. `Menu: File   ⌘T`);
-   - **text on screen**, read with macOS's built-in OCR (Vision) on every Return, for things the
-     accessibility tree doesn't expose, such as PDFs, canvases and images.
+3. The bubble flies to the best match. **Tab** / **Shift-Tab** step through the matches. The
+   **arrow keys** move the ring from the selected match to the nearest control in that direction
+   (any button, link, field or row in the same window, web page or app), so you can lock onto
+   one match and walk to its neighbours. Tab returns to the matches.
 
-   Order: the frontmost window, then its app's menu commands, then other windows front to back.
+   Only what is actually visible counts: a window fully covered by others is skipped, and so is
+   a control whose center is under another window. Matches are ordered:
+   1. **visible text**: words drawn on screen, from a control's title or caption, or read by
+      macOS's built-in OCR (Vision) on every Return, which also catches PDFs, canvases, images
+      and unlabelled web pages. OCR text on a button or link becomes that control.
+   2. **icons**, known only by their accessibility label (what VoiceOver calls an icon-only
+      button) or their tooltip. An icon whose label OCR also reads on screen counts as text.
+   3. the frontmost app's **menu bar commands**, through every submenu (the chip shows the menu
+      path and shortcut, e.g. `Menu: File   ⌘T`).
+
+   Within each group: front window first, then better matches (whole word, word start, inside).
 4. **Return** presses the selected match, and the bubble flies back to the notch for the next
    command. Hawkeye stays open, chaining commands, until **Esc** (or another double tap of ⌘).
    A mouse click or a ⌘ shortcut also closes it. **Delete** or typing goes back to the query.
@@ -28,8 +34,9 @@ open dist/Hawkeye.app
 
 On first launch, grant two permissions in System Settings → Privacy & Security:
 - **Accessibility**, to see the keyboard and press controls. Hawkeye starts as soon as it's on.
-- **Screen & System Audio Recording**, for the OCR pass. macOS may ask you to quit and reopen
-  Hawkeye after turning it on. Without it, Hawkeye still works, just without OCR matches.
+- **Screen & System Audio Recording**, for the OCR pass. macOS only applies this grant to a
+  fresh launch, so choose **Relaunch Hawkeye** in the menu bar icon after turning it on. Without
+  it Hawkeye still works, without OCR matches; the menu shows whether OCR is on.
 
 The app is ad-hoc signed, like an Xcode "Sign to Run Locally" build, because macOS refuses to
 launch apps signed with an Apple Development certificate and no provisioning profile (it
@@ -48,6 +55,7 @@ Developer tools:
 ```sh
 swift test                                  # double-tap detector, matching, OCR words, shortcuts
 .build/debug/Hawkeye --dump save            # print matches from windows, menus and OCR, no UI
+.build/debug/Hawkeye --controls             # list what the arrow keys can reach in the front window
 .build/debug/Hawkeye --demo save            # open, type and search by itself, for screenshots
 .build/debug/Hawkeye --demo save --press    # ...then press the first match
 ```
@@ -62,14 +70,21 @@ swift test                                  # double-tap detector, matching, OCR
   The overlay never takes focus, so the app you were using stays frontmost.
 - **Search** (`Search.swift`): walks the Accessibility tree of each on-screen window, ordered by
   window z-order with the frontmost app's focused window first, and streams results per window.
-  Text inside a button or link counts for that control. Ranking: whole label, then word start,
-  then anywhere; then real controls; then reading order.
+  Text inside a button or link counts for that control. Each match records whether it came from
+  drawn text (title, value, placeholder, static text) or only from an accessibility label or
+  tooltip (icon). Windows with no uncovered point on a 7×7 grid are skipped, and matches whose
+  center is covered by a window in front are dropped.
 - **Menus**: the frontmost app's `AXMenuBar` is walked through submenus; enabled items whose
   titles match become targets, highlighted on their menu-bar title.
 - **OCR** (`ScreenText.swift`): each display is captured with ScreenCaptureKit (without
   Hawkeye's own windows) and read with `VNRecognizeTextRequest`. Each occurrence is boxed at the
-  word, assigned to the frontmost window under it, and dropped if it sits on a control already
-  found. It runs alongside the accessibility walk (about 0.35 s on a Retina display).
+  word and assigned to the frontmost window under it. The element under the word is looked up
+  (`AXUIElementCopyElementAtPosition`); if a button, link or row hugging the word contains it,
+  the hit becomes that control (and a control already found by label is promoted to text).
+  Otherwise it stays text and is clicked. It runs alongside the accessibility walk (0.4–1 s).
+- **Arrows** (`Nav` in `Search.swift`): on the first arrow press the window is walked once more
+  for every visible control. The pick prefers controls in line with the current one (same row
+  for ←/→, same column for ↑/↓), then the nearest center.
 - **Press** (`Press.swift`): menu commands get `AXPress` without opening the menu; controls are
   raised if behind, then pressed (text fields focused, rows clicked); OCR text is clicked after
   bringing its app forward.
@@ -80,7 +95,10 @@ swift test                                  # double-tap detector, matching, OCR
   keys from event taps, so the query can't be typed there (and Hawkeye may not open at all).
 - Only visible windows on the current Space are searched; background browser tabs, minimized
   windows, closed menus and windows on other Spaces (including behind a full-screen app) aren't.
-- The frontmost app's windows always rank first, even if another app's floating panel is on top.
+- The frontmost app's windows rank first within each group, even if another app's floating
+  panel is on top.
+- Arrow keys stay inside one window. Menu-command matches have no window, so there the arrows
+  step through matches like Tab.
 - Chromium and Electron apps build their web accessibility tree on request. Hawkeye asks as soon
   as it opens, but the very first search in such an app can miss web content.
 - Labels are read locally to find matches and are never stored or sent anywhere.

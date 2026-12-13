@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let controller = Controller()
     var statusItem: NSStatusItem!
     var access: NSMenuItem!
+    var screen: NSMenuItem!
     var poll: Timer?
     var demo: String?
 
@@ -20,6 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         access = menu.addItem(withTitle: "", action: #selector(requestAccess), keyEquivalent: "")
         access.target = self
+        screen = menu.addItem(withTitle: "", action: #selector(requestScreen), keyEquivalent: "")
+        screen.target = self
+        menu.addItem(withTitle: "Relaunch Hawkeye", action: #selector(relaunch), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Hawkeye", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
@@ -64,6 +68,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ? (controller.tap.running ? "Accessibility access granted" : "Starting keyboard watcher…")
             : "Grant Accessibility Access…"
         access.isEnabled = !trusted
+        let recording = ScreenText.allowed
+        screen.title = recording ? "Screen Recording granted (OCR on)" : "Allow Screen Recording for OCR…"
+        screen.isEnabled = !recording
+    }
+
+    @objc func requestScreen() {
+        CGRequestScreenCaptureAccess()
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
+        NSWorkspace.shared.open(url)
+    }
+
+    /// macOS applies a new Screen Recording grant only to a fresh launch.
+    @objc func relaunch() {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        task.arguments = ["-n", Bundle.main.bundlePath]
+        try? task.run()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
     }
 
     @objc func openHawkeye() {
@@ -92,9 +114,9 @@ func dump(_ query: String) -> Never {
     func show(_ match: Target) {
         index += 1
         let f = match.frame
-        print(String(format: "  %2d. q%d %@ \"%@\" at (%.0f, %.0f) %.0f×%.0f%@%@", index, match.quality,
-                     match.role, String(match.label.prefix(60)), f.minX, f.minY, f.width, f.height,
-                     match.occluded ? " [behind]" : "", match.detail.map { " — \($0)" } ?? ""))
+        print(String(format: "  %2d. %@ q%d %@ \"%@\" at (%.0f, %.0f) %.0f×%.0f%@", index, "\(match.tier)",
+                     match.quality, match.role, String(match.label.prefix(60)), f.minX, f.minY, f.width, f.height,
+                     match.detail.map { " — \($0)" } ?? ""))
     }
     if let front = NSWorkspace.shared.frontmostApplication {
         let menus = walker.menuCommands(pid: front.processIdentifier)
@@ -122,8 +144,29 @@ func dump(_ query: String) -> Never {
     exit(0)
 }
 
+/// `Hawkeye --controls`: list the controls the arrow keys can reach in the front window.
+func controls() -> Never {
+    let walker = Walker(query: "", everything: true)
+    guard let window = walker.windows().first else { print("no window"); exit(1) }
+    let start = Date()
+    let items = walker.controls(window)
+    print("\(window.appName): \(items.count) controls in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+    for item in items.prefix(40) {
+        print(String(format: "  %@ \"%@\" at (%.0f, %.0f) %.0f×%.0f", item.role, String(item.label.prefix(40)),
+                     item.frame.minX, item.frame.minY, item.frame.width, item.frame.height))
+    }
+    if let first = items.first {
+        for direction in [Nav.Direction.right, .down] {
+            let next = Nav.pick(from: first.frame, direction, among: items.map(\.frame)).map { items[$0].label } ?? "nothing"
+            print("from \"\(first.label)\" \(direction) → \"\(next)\"")
+        }
+    }
+    exit(0)
+}
+
 let arguments = CommandLine.arguments
 if let i = arguments.firstIndex(of: "--dump"), i + 1 < arguments.count { dump(arguments[i + 1]) }
+if arguments.contains("--controls") { controls() }
 
 let app = NSApplication.shared
 let delegate = AppDelegate()

@@ -30,7 +30,7 @@ enum Presser {
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
         let focused = Walker.element(Walker.attribute(app, "AXFocusedWindow"))
         let behind = target.window.map { window in focused.map { !CFEqual($0, window) } ?? true } ?? false
-        guard !frontmost || (raise && (target.occluded || behind)) else { return }
+        guard !frontmost || (raise && behind) else { return }
         // Accessibility can bring an app forward even when a background app may not.
         AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         if raise, let window = target.window {
