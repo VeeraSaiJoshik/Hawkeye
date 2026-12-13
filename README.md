@@ -5,7 +5,8 @@ Press any button on screen from the keyboard.
 1. **Double tap ⌘** (either side). A glass bubble grows out of the notch (or drops from the
    menu bar on displays without one).
 2. **Type a word** and press **Return**, e.g. `save`.
-3. The bubble flies to the best match. **Tab** / **Shift-Tab** step through the matches.
+3. The bar stays under the notch, and a separate glass box pops up right on the best match:
+   what Return will press. **Tab** / **Shift-Tab** step through the matches.
    **⌘⇧ + arrow keys** move the ring to the nearest clickable control in that direction (any
    button, link, field or row in the same window, web page or app). They work from a match, and
    also straight from the query bubble, before searching: then they start from the app's focused

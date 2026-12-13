@@ -45,22 +45,29 @@ final class Model {
 
     var current: Shown? { focus ?? (targets.indices.contains(selected) ? targets[selected] : nil) }
 
+    /// The query bar. It stays under the notch the whole time Hawkeye is open.
     var bubble: CGRect {
         switch phase {
-        case .hidden, .emerging: return home
-        case .typing: return bar
-        case .targeting: return current.map { $0.rect.insetBy(dx: -9, dy: -8) } ?? bar
-        case .pressing: return current.map { $0.rect.insetBy(dx: -15, dy: -13) } ?? bar
-        case .leaving: return home
+        case .hidden, .emerging, .leaving: return home
+        case .typing, .targeting, .pressing: return bar
         }
     }
 
     var corner: CGFloat {
         switch phase {
-        case .hidden, .emerging: return hasNotch ? 10 : 8
-        case .typing: return bar.height / 2
-        case .targeting, .pressing: return min(16, bubble.height / 2)
-        case .leaving: return hasNotch ? 10 : 8
+        case .hidden, .emerging, .leaving: return hasNotch ? 10 : 8
+        case .typing, .targeting, .pressing: return bar.height / 2
+        }
+    }
+
+    /// The box around what Return will press. It is drawn on its own, right on the control,
+    /// rather than flying there from the bar; pressing swells it briefly.
+    var highlight: CGRect? {
+        guard let current else { return nil }
+        switch phase {
+        case .targeting: return current.rect.insetBy(dx: -6, dy: -5)
+        case .pressing: return current.rect.insetBy(dx: -11, dy: -9)
+        default: return nil
         }
     }
 
@@ -243,18 +250,25 @@ struct ScreenOverlay: View {
                 }
                 .transition(.opacity)
             }
-            Bubble(model: model, rect: local(model.bubble))
-            if model.phase == .targeting, let current = model.current {
-                Chip(model: model, shown: current)
-                    .fixedSize()
-                    .position(chipCenter(for: local(model.bubble)))
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            if let box = model.highlight, let current = model.current {
+                // A new view for each selection: it pops up in place instead of sliding over.
+                Highlight(rect: local(box), pressing: model.phase == .pressing)
+                    .id(current.id)
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+                if model.phase == .targeting {
+                    Chip(model: model, shown: current)
+                        .fixedSize()
+                        .position(chipCenter(for: local(box)))
+                        .id(current.id)
+                        .transition(.opacity)
+                }
             }
+            Bubble(model: model, rect: local(model.bubble))
         }
         .frame(width: screen.width, height: screen.height)
         .animation(spring, value: model.bubble)
-        .animation(.easeOut(duration: 0.2), value: model.phase)
-        .animation(spring, value: model.selected)
+        .animation(.easeOut(duration: 0.12), value: model.phase)
+        .animation(.easeOut(duration: 0.1), value: model.current?.id)
     }
 
     private func chipCenter(for rect: CGRect) -> CGPoint {
@@ -272,28 +286,14 @@ private struct Bubble: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: model.corner, style: .continuous)
         let emerging = model.phase == .emerging || model.phase == .leaving
-        let targeting = model.phase == .targeting || model.phase == .pressing
+        let open = model.phase == .typing || model.phase == .targeting || model.phase == .pressing
         ZStack {
-            if targeting {
-                // A glass frame with an open center, so the control itself stays readable.
-                let ring = Ring(corner: model.corner, width: 6)
-                ring.fill(.clear)
-                    .glassEffect(.regular.tint(.cyan.opacity(0.25)), in: ring)
-                shape.inset(by: 6).strokeBorder(.white.opacity(0.9), lineWidth: 1)
-                shape.strokeBorder(
-                    LinearGradient(colors: [.white, .cyan, .white.opacity(0.8)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 1.5)
-                    .shadow(color: .cyan.opacity(0.9), radius: 8)
-            } else {
-                shape.fill(.clear)
-                    .glassEffect(.regular, in: shape)
-                Prompt(model: model)
-                    .opacity(model.phase == .typing ? 1 : 0)
-                    // Appear once the bubble has mostly grown, not squeezed inside the notch.
-                    .animation(model.phase == .typing ? .easeIn(duration: 0.18).delay(0.16) : .easeOut(duration: 0.1),
-                               value: model.phase)
-            }
+            shape.fill(.clear)
+                .glassEffect(.regular, in: shape)
+            Prompt(model: model)
+                .opacity(open ? 1 : 0)
+                // Appear once the bubble has mostly grown, not squeezed inside the notch.
+                .animation(open ? .easeIn(duration: 0.18).delay(0.16) : .easeOut(duration: 0.1), value: open)
             if model.hasNotch {
                 shape.fill(.black).opacity(emerging ? 1 : 0).allowsHitTesting(false)
                     .animation(.easeInOut(duration: 0.38), value: emerging)
@@ -304,6 +304,31 @@ private struct Bubble: View {
         .modifier(Shake(amount: CGFloat(model.shakes)))
         .position(x: rect.midX, y: rect.midY)
         .animation(.easeInOut(duration: 0.45), value: model.shakes)
+    }
+}
+
+/// A glass frame with an open center around the control Return will press, so the control
+/// itself stays readable.
+private struct Highlight: View {
+    let rect: CGRect
+    let pressing: Bool
+
+    var body: some View {
+        let corner = min(12, rect.height / 2)
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        let ring = Ring(corner: corner, width: 5)
+        ZStack {
+            ring.fill(.clear)
+                .glassEffect(.regular.tint(.cyan.opacity(0.25)), in: ring)
+            shape.inset(by: 5).strokeBorder(.white.opacity(0.9), lineWidth: 1)
+            shape.strokeBorder(
+                LinearGradient(colors: [.white, .cyan, .white.opacity(0.8)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 1.5)
+                .shadow(color: .cyan.opacity(pressing ? 1 : 0.9), radius: pressing ? 14 : 8)
+        }
+        .frame(width: max(rect.width, 1), height: max(rect.height, 1))
+        .position(x: rect.midX, y: rect.midY)
     }
 }
 
@@ -320,7 +345,7 @@ private struct Prompt: View {
                 Text(model.notice ?? (model.query.isEmpty ? "Type to find a button" : model.query))
                     .foregroundStyle(model.query.isEmpty && model.notice == nil ? .secondary : .primary)
                     .lineLimit(1)
-                if model.notice == nil {
+                if model.notice == nil && model.phase == .typing {
                     Capsule().fill(.cyan).frame(width: 2, height: 20).opacity(blink ? 0.15 : 1)
                 }
             }
