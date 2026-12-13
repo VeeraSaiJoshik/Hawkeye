@@ -1,64 +1,38 @@
 import Testing
 @testable import Hawkeye
 
-// a s d f j k l ;
-private let a = 0, s = 1, d = 2, f = 3, j = 38, k = 40, l = 37, semi = 41
-
-private func down(_ code: Int, at time: Double, command: Bool = false) -> KeyInput {
-    KeyInput(code: code, down: true, time: time, commandLike: command)
+private func cmd(_ down: Bool, at time: Double, others: Bool = false) -> DoubleTap.Input {
+    .modifiers(command: down, others: others, time: time)
 }
-private func up(_ code: Int, at time: Double) -> KeyInput { KeyInput(code: code, down: false, time: time) }
 
-@Suite struct ChordTests {
-    @Test func mashActivatesInAnyOrder() {
-        var chord = ChordDetector()
-        let keys = [l, a, semi, f, j, k]
-        let decisions = keys.enumerated().map { chord.handle(down($0.element, at: Double($0.offset) * 0.02)) }
-        #expect(decisions == [.pass, .pass, .hold, .hold, .hold, .activate(leaked: 2)])
-        #expect(!chord.holding)
+/// Feeds inputs and reports which ones completed a double tap.
+private func run(_ inputs: [DoubleTap.Input]) -> [Int] {
+    var detector = DoubleTap()
+    return inputs.indices.filter { detector.handle(inputs[$0]) }
+}
+
+@Suite struct DoubleTapTests {
+    @Test func twoQuickTapsActivateOnTheSecondRelease() {
+        #expect(run([cmd(true, at: 0), cmd(false, at: 0.08), cmd(true, at: 0.2), cmd(false, at: 0.28)]) == [3])
     }
 
-    @Test func ordinaryTypingPassesThroughUntouched() {
-        var chord = ChordDetector()
-        // "flask" typed with brief overlaps, never more than two keys held.
-        var t = 0.0
-        for key in [f, l, a, s, k] {
-            do { let r = chord.handle(down(key, at: t)); #expect(r == .pass) }
-            do { let r = chord.handle(up(key, at: t + 0.06)); #expect(r == .pass) }
-            t += 0.09
-        }
+    @Test func shortcutsAndOtherModifiersDoNotCount() {
+        // ⌘C then a tap: the first press was a shortcut.
+        #expect(run([cmd(true, at: 0), .other, cmd(false, at: 0.1), cmd(true, at: 0.2), cmd(false, at: 0.28)]).isEmpty)
+        // ⌘⇧ in the middle of the second tap.
+        #expect(run([cmd(true, at: 0), cmd(false, at: 0.08), cmd(true, at: 0.2), cmd(true, at: 0.22, others: true),
+                     cmd(false, at: 0.28)]).isEmpty)
     }
 
-    @Test func threeKeyRollReplaysWhenAKeyIsReleased() {
-        var chord = ChordDetector()
-        do { let r = chord.handle(down(a, at: 0)); #expect(r == .pass) }
-        do { let r = chord.handle(down(s, at: 0.01)); #expect(r == .pass) }
-        do { let r = chord.handle(down(d, at: 0.02)); #expect(r == .hold) }
-        do { let r = chord.handle(up(a, at: 0.05)); #expect(r == .release) }
-        #expect(!chord.holding)
+    @Test func slowTapsLongHoldsAndTypingInBetweenDoNotCount() {
+        #expect(run([cmd(true, at: 0), cmd(false, at: 0.08), cmd(true, at: 0.9), cmd(false, at: 0.98)]).isEmpty)
+        #expect(run([cmd(true, at: 0), cmd(false, at: 0.6), cmd(true, at: 0.7), cmd(false, at: 0.78)]).isEmpty)
+        #expect(run([cmd(true, at: 0), cmd(false, at: 0.08), .other, cmd(true, at: 0.2), cmd(false, at: 0.28)]).isEmpty)
     }
 
-    @Test func otherKeysAndShortcutsReleaseTheHold() {
-        var chord = ChordDetector()
-        _ = chord.handle(down(a, at: 0))
-        _ = chord.handle(down(s, at: 0.01))
-        _ = chord.handle(down(d, at: 0.02))
-        do { let r = chord.handle(down(14, at: 0.03)); #expect(r == .release) } // e
-        _ = chord.handle(down(f, at: 0.04))
-        #expect(chord.holding)
-        do { let r = chord.handle(down(j, at: 0.05, command: true)); #expect(r == .release) }
-    }
-
-    @Test func staleHoldExpiresAndSlowPressesDoNotCount() {
-        var chord = ChordDetector()
-        _ = chord.handle(down(a, at: 0))
-        _ = chord.handle(down(s, at: 0.01))
-        _ = chord.handle(down(d, at: 0.02))
-        do { let r = chord.expire(now: 0.1); #expect(!r) }
-        do { let r = chord.expire(now: 0.33); #expect(r) }
-        // Keys held since long ago don't make a later press a chord.
-        for (i, key) in [f, j].enumerated() { _ = chord.handle(down(key, at: 1 + Double(i) * 0.01)) }
-        do { let r = chord.handle(down(k, at: 1.02)); #expect(r != .activate(leaked: 2)) }
+    @Test func aThirdTapStartsOver() {
+        let taps = (0..<6).map { cmd($0 % 2 == 0, at: Double($0) * 0.08) }
+        #expect(run(taps) == [3]) // tap 3 starts a new pair, not a second activation
     }
 }
 

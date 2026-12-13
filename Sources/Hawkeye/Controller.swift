@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 
-/// Hawkeye mode: chord → type a word → Return → Tab through matches → Return presses.
+/// Hawkeye mode: double tap ⌘ → type a word → Return → Tab through matches → Return presses.
 final class Controller {
     let tap = KeyTap()
     let model = Model()
@@ -10,16 +10,15 @@ final class Controller {
     private var closing: DispatchWorkItem?
 
     init() {
-        tap.onChord = { [weak self] leaked in self?.open(leaked: leaked) }
+        tap.onActivate = { [weak self] in self?.open() }
         tap.onCommand = { [weak self] command in self?.handle(command) }
     }
 
     var isOpen: Bool { model.phase != .hidden && model.phase != .leaving }
 
-    func open(leaked: Int = 0) {
+    func open() {
         guard !isOpen else { return }
         closing?.cancel()
-        if leaked > 0 { erase(leaked) }
         tap.capturing = true
         model.begin(on: NSScreen.main ?? NSScreen.screens[0])
         overlay.show(model)
@@ -108,21 +107,5 @@ final class Controller {
         }
         closing = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
-    }
-
-    /// Up to two chord keys reach the app before the chord is recognized. Remove them,
-    /// but only when they went into a text field.
-    private func erase(_ count: Int) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            let system = AXUIElementCreateSystemWide()
-            AXUIElementSetMessagingTimeout(system, 0.15)
-            guard let focused = Walker.element(Walker.attribute(system, "AXFocusedUIElement")),
-                  let role = Walker.attribute(focused, "AXRole") as? String else { return }
-            var settable: DarwinBoolean = false
-            let editable = Walker.textRoles.contains(role)
-                || AXUIElementIsAttributeSettable(focused, "AXValue" as CFString, &settable) == .success && settable.boolValue
-            guard editable else { return }
-            DispatchQueue.main.async { KeyTap.backspace(count) }
-        }
     }
 }

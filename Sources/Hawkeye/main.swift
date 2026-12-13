@@ -11,11 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = NSImage(systemSymbolName: "scope", accessibilityDescription: "Hawkeye")
-        statusItem.button?.toolTip = "Hawkeye: hold down six home-row keys at once"
+        statusItem.button?.toolTip = "Hawkeye: double tap ⌘"
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(withTitle: "Open Hawkeye", action: #selector(openHawkeye), keyEquivalent: "").target = self
-        let hint = menu.addItem(withTitle: "Or press six of A S D F J K L ; at once", action: nil, keyEquivalent: "")
+        let hint = menu.addItem(withTitle: "Or double tap ⌘", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(.separator())
         access = menu.addItem(withTitle: "", action: #selector(requestAccess), keyEquivalent: "")
