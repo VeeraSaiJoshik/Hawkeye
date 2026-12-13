@@ -36,6 +36,11 @@ launch apps signed with an Apple Development certificate and no provisioning pro
 reports them as malware). macOS ties an ad-hoc grant to one exact build, so after each rebuild
 grant both permissions again; `build.sh` clears the old entries so the prompts come back.
 
+On Macs with Apple Intelligence, Siri's keyboard shortcut defaults to **Press Either Command
+Key Twice**, which opens Siri together with Hawkeye. In System Settings → Apple Intelligence &
+Siri → Keyboard shortcut, pick **Press 🌐 S** or a custom shortcut. macOS 26 offers no "Off",
+and the left- and right-⌘ options still overlap with Hawkeye, which accepts either ⌘ key.
+
 The menu bar scope icon also has **Open Hawkeye**.
 
 Developer tools:
