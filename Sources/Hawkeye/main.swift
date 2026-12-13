@@ -1,0 +1,105 @@
+import AppKit
+import ApplicationServices
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    let controller = Controller()
+    var statusItem: NSStatusItem!
+    var access: NSMenuItem!
+    var poll: Timer?
+    var demo: String?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.image = NSImage(systemSymbolName: "scope", accessibilityDescription: "Hawkeye")
+        statusItem.button?.toolTip = "Hawkeye: hold down six home-row keys at once"
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.addItem(withTitle: "Open Hawkeye", action: #selector(openHawkeye), keyEquivalent: "").target = self
+        let hint = menu.addItem(withTitle: "Or press six of A S D F J K L ; at once", action: nil, keyEquivalent: "")
+        hint.isEnabled = false
+        menu.addItem(.separator())
+        access = menu.addItem(withTitle: "", action: #selector(requestAccess), keyEquivalent: "")
+        access.target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Hawkeye", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        statusItem.menu = menu
+
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        startWhenTrusted()
+
+        if let demo {
+            // `--demo <word>`: open, type and search without the keyboard, for screenshots.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                self.controller.open()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                    for character in demo { self.controller.handle(.type(String(character))) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.controller.handle(.submit) }
+                }
+            }
+        }
+    }
+
+    private func startWhenTrusted() {
+        if AXIsProcessTrusted() && controller.tap.start() { return }
+        poll?.invalidate()
+        poll = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] timer in
+            guard let self, AXIsProcessTrusted(), self.controller.tap.start() else { return }
+            timer.invalidate()
+        }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let trusted = AXIsProcessTrusted()
+        access.title = trusted
+            ? (controller.tap.running ? "Accessibility access granted" : "Starting keyboard watcher…")
+            : "Grant Accessibility Access…"
+        access.isEnabled = !trusted
+    }
+
+    @objc func openHawkeye() {
+        // Let the menu close first so the frontmost app is the one you were using.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.controller.open() }
+    }
+
+    @objc func requestAccess() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+        NSWorkspace.shared.open(url)
+    }
+}
+
+/// `Hawkeye --dump <word>`: print the ranked matches and exit, without any UI.
+func dump(_ query: String) -> Never {
+    guard AXIsProcessTrusted() else {
+        print("Not trusted for Accessibility. Grant access to the app running this command.")
+        exit(1)
+    }
+    let walker = Walker(query: query, budget: 6)
+    let windows = walker.windows()
+    print("\(windows.count) windows, front to back")
+    var index = 0
+    for window in windows {
+        let start = Date()
+        let matches = walker.scan(window)
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        print("· \(window.appName) rank \(window.rank) — \(matches.count) matches in \(ms) ms")
+        for match in matches {
+            index += 1
+            let f = match.frame
+            print(String(format: "  %2d. q%d %@ \"%@\" at (%.0f, %.0f) %.0f×%.0f%@", index, match.quality,
+                         match.role, String(match.label.prefix(60)), f.minX, f.minY, f.width, f.height,
+                         match.occluded ? " [behind]" : ""))
+        }
+    }
+    exit(0)
+}
+
+let arguments = CommandLine.arguments
+if let i = arguments.firstIndex(of: "--dump"), i + 1 < arguments.count { dump(arguments[i + 1]) }
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+if let i = arguments.firstIndex(of: "--demo"), i + 1 < arguments.count { delegate.demo = arguments[i + 1] }
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()

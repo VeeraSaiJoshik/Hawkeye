@@ -1,0 +1,302 @@
+import AppKit
+import Observation
+import SwiftUI
+
+/// A match placed on screen, in Cocoa coordinates (bottom-left origin).
+struct Shown: Identifiable {
+    let id: Int
+    let target: Target
+    let rect: CGRect
+    let icon: NSImage?
+
+    init(id: Int, target: Target) {
+        self.id = id
+        self.target = target
+        // Accessibility frames are top-left based on the primary display.
+        let primary = NSScreen.screens.first?.frame.maxY ?? 0
+        rect = CGRect(x: target.frame.minX, y: primary - target.frame.maxY,
+                      width: target.frame.width, height: target.frame.height)
+        icon = NSRunningApplication(processIdentifier: target.pid)?.icon
+    }
+}
+
+@Observable
+final class Model {
+    enum Phase { case hidden, emerging, typing, targeting, leaving }
+
+    var phase: Phase = .hidden
+    var query = "" { didSet { layoutBar() } }
+    var searching = false
+    var message: String?
+    var targets: [Shown] = []
+    var selected = 0
+    var pressed = false
+    var shakes = 0
+    /// The notch (or a sliver under the menu bar) the bubble grows out of.
+    private(set) var home = CGRect.zero
+    private(set) var hasNotch = false
+    private(set) var bar = CGRect.zero
+
+    var current: Shown? { targets.indices.contains(selected) ? targets[selected] : nil }
+
+    var bubble: CGRect {
+        switch phase {
+        case .hidden, .emerging: return home
+        case .typing: return bar
+        case .targeting: return current.map { $0.rect.insetBy(dx: -7, dy: -5) } ?? bar
+        case .leaving:
+            if pressed, let current { return current.rect.insetBy(dx: -16, dy: -12) }
+            return home
+        }
+    }
+
+    var corner: CGFloat {
+        switch phase {
+        case .hidden, .emerging: return hasNotch ? 10 : 8
+        case .typing: return bar.height / 2
+        case .targeting: return min(14, bubble.height / 2)
+        case .leaving: return pressed ? min(18, bubble.height / 2) : (hasNotch ? 10 : 8)
+        }
+    }
+
+    func begin(on screen: NSScreen) {
+        let frame = screen.frame
+        let inset = screen.safeAreaInsets.top
+        if inset > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+            hasNotch = true
+            let width = frame.width - left.width - right.width
+            home = CGRect(x: frame.minX + left.width, y: frame.maxY - inset, width: width, height: inset)
+        } else {
+            hasNotch = false
+            let menuBar = max(frame.maxY - screen.visibleFrame.maxY, 24)
+            home = CGRect(x: frame.midX - 90, y: frame.maxY - menuBar - 2, width: 180, height: 2)
+        }
+        query = ""
+        message = nil
+        targets = []
+        selected = 0
+        pressed = false
+        searching = false
+        layoutBar()
+        phase = .emerging
+    }
+
+    func add(_ matches: [Target]) {
+        let start = targets.count
+        targets += matches.enumerated().map { Shown(id: start + $0.offset, target: $0.element) }
+    }
+
+    func move(_ step: Int) {
+        guard !targets.isEmpty else { return }
+        selected = (selected + step + targets.count) % targets.count
+    }
+
+    private func layoutBar() {
+        let font = NSFont.systemFont(ofSize: 17, weight: .medium)
+        let text = (query.isEmpty ? "Type to find a button" : query) as NSString
+        let width = min(max(text.size(withAttributes: [.font: font]).width + 120, 340), 680)
+        let height: CGFloat = 50
+        bar = CGRect(x: home.midX - width / 2, y: home.minY - 10 - height, width: width, height: height)
+    }
+}
+
+/// One click-through window per display. The bubble is drawn in global coordinates on every
+/// display, so it can fly from the notch to a match on another screen.
+final class Overlay {
+    private var panels: [NSPanel] = []
+
+    func show(_ model: Model) {
+        hide()
+        for screen in NSScreen.screens {
+            let panel = NSPanel(contentRect: screen.frame, styleMask: [.nonactivatingPanel, .borderless],
+                                backing: .buffered, defer: false)
+            panel.backgroundColor = .clear
+            panel.isOpaque = false
+            panel.hasShadow = false
+            panel.hidesOnDeactivate = false
+            panel.ignoresMouseEvents = true
+            panel.level = .popUpMenu
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+            let host = NSHostingView(rootView: ScreenOverlay(model: model, screen: screen.frame))
+            host.sizingOptions = []
+            panel.contentView = host
+            panel.setFrame(screen.frame, display: false)
+            panel.orderFrontRegardless()
+            panels.append(panel)
+        }
+    }
+
+    func hide() {
+        for panel in panels { panel.orderOut(nil) }
+        panels.removeAll()
+    }
+}
+
+private let spring = Animation.spring(response: 0.42, dampingFraction: 0.74)
+
+struct ScreenOverlay: View {
+    let model: Model
+    let screen: CGRect
+
+    private func local(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX - screen.minX, y: screen.maxY - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            if model.phase == .targeting {
+                ForEach(model.targets) { shown in
+                    if shown.id != model.selected { Outline(shown: shown, rect: local(shown.rect)) }
+                }
+                .transition(.opacity)
+            }
+            Bubble(model: model, rect: local(model.bubble))
+            if model.phase == .targeting, let current = model.current {
+                Chip(model: model, shown: current)
+                    .fixedSize()
+                    .position(chipCenter(for: local(model.bubble)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+        }
+        .frame(width: screen.width, height: screen.height)
+        .animation(spring, value: model.bubble)
+        .animation(.easeOut(duration: 0.2), value: model.phase)
+        .animation(spring, value: model.selected)
+    }
+
+    private func chipCenter(for rect: CGRect) -> CGPoint {
+        let below = rect.maxY + 26
+        let y = below + 20 < screen.height ? below : rect.minY - 26
+        let x = min(max(rect.midX, 200), screen.width - 200)
+        return CGPoint(x: x, y: y)
+    }
+}
+
+private struct Bubble: View {
+    let model: Model
+    let rect: CGRect
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: model.corner, style: .continuous)
+        let emerging = model.phase == .emerging || (model.phase == .leaving && !model.pressed)
+        let targeting = model.phase == .targeting || (model.phase == .leaving && model.pressed)
+        ZStack {
+            if targeting {
+                shape.fill(.clear)
+                    .glassEffect(.clear.tint(.cyan.opacity(0.10)), in: shape)
+                shape.strokeBorder(
+                    LinearGradient(colors: [.white, .cyan, .white.opacity(0.8)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 2.5)
+                    .shadow(color: .cyan.opacity(0.9), radius: 8)
+            } else {
+                shape.fill(.clear)
+                    .glassEffect(.regular, in: shape)
+                Prompt(model: model)
+                    .opacity(model.phase == .typing ? 1 : 0)
+            }
+            if model.hasNotch {
+                shape.fill(.black).opacity(emerging ? 1 : 0).allowsHitTesting(false)
+            }
+        }
+        .frame(width: max(rect.width, 1), height: max(rect.height, 1))
+        .opacity(model.phase == .hidden || (!model.hasNotch && emerging) || (model.pressed && model.phase == .leaving) ? 0 : 1)
+        .modifier(Shake(amount: CGFloat(model.shakes)))
+        .position(x: rect.midX, y: rect.midY)
+        .animation(.easeInOut(duration: 0.45), value: model.shakes)
+    }
+}
+
+private struct Prompt: View {
+    let model: Model
+    @State private var blink = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "scope")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.cyan)
+            HStack(spacing: 1) {
+                Text(model.query.isEmpty ? "Type to find a button" : model.query)
+                    .foregroundStyle(model.query.isEmpty ? .secondary : .primary)
+                    .lineLimit(1)
+                Capsule().fill(.cyan).frame(width: 2, height: 20).opacity(blink ? 0.15 : 1)
+            }
+            .font(.system(size: 17, weight: .medium))
+            Spacer(minLength: 8)
+            if model.searching {
+                ProgressView().controlSize(.small)
+            } else if let message = model.message {
+                Text(message).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+            } else {
+                Text("↩").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 18)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) { blink = true }
+        }
+    }
+}
+
+private struct Outline: View {
+    let shown: Shown
+    let rect: CGRect
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: min(9, rect.height / 2 + 3), style: .continuous)
+        shape.fill(Color.cyan.opacity(0.08))
+            .overlay(
+                shape.strokeBorder(Color.white.opacity(0.9),
+                                   style: StrokeStyle(lineWidth: 1.5, dash: shown.target.occluded ? [4, 3] : []))
+            )
+            .shadow(color: .black.opacity(0.45), radius: 3)
+            .frame(width: rect.width + 8, height: rect.height + 6)
+            .position(x: rect.midX, y: rect.midY)
+    }
+}
+
+private struct Chip: View {
+    let model: Model
+    let shown: Shown
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let icon = shown.icon {
+                Image(nsImage: icon).resizable().frame(width: 20, height: 20)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(shown.target.label.isEmpty ? shown.target.role : shown.target.label)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: 260, alignment: .leading)
+                Text(shown.target.occluded ? "\(shown.target.appName) · behind another window" : shown.target.appName)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            Divider().frame(height: 22)
+            Text("\(model.selected + 1) of \(model.targets.count)\(model.searching ? "+" : "")")
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
+            Text("⇥  ↩  esc")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: Capsule())
+    }
+}
+
+private struct Shake: GeometryEffect {
+    var amount: CGFloat
+    var animatableData: CGFloat {
+        get { amount }
+        set { amount = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 8 * sin(amount * .pi * 4), y: 0))
+    }
+}
