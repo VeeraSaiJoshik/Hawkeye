@@ -1,20 +1,27 @@
 import AppKit
 import ApplicationServices
 
-/// One pressable thing on screen whose label matches the query.
+/// One pressable thing whose label matches the query.
 struct Target {
-    let element: AXUIElement
-    let window: AXUIElement
+    enum Kind { case control, menu, text }
+
+    /// The control or menu item. Nil for text found by OCR, which is clicked instead.
+    let element: AXUIElement?
+    let window: AXUIElement?
     let pid: pid_t
     let appName: String
     let label: String
     let role: String
     /// Global frame with a top-left origin (Accessibility and CGWindow coordinates).
+    /// For a menu command, the frame of its menu in the menu bar.
     let frame: CGRect
     /// Window z-order: lower is nearer the front. The frontmost app always comes first.
     let rank: Int
-    let quality: Int
+    var quality: Int
+    var kind: Kind = .control
     var occluded = false
+    /// The menu path and shortcut, or where OCR text was found.
+    var detail: String? = nil
 }
 
 /// Label matching and ordering, kept free of Accessibility calls so it can be tested.
@@ -43,6 +50,37 @@ enum Match {
         }
         // A long passage that merely mentions the word is rarely what was meant.
         return text.count > 120 ? min(best, 1) : best
+    }
+
+    /// Each place the query appears in an OCR line, with the same quality scale.
+    static func occurrences(of query: String, in line: String) -> [(range: Range<String.Index>, quality: Int)] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        let whole = quality(line, q) == 3
+        var found: [(Range<String.Index>, Int)] = []
+        var start = line.startIndex
+        while found.count < 4,
+              let range = line.range(of: q, options: [.caseInsensitive, .diacriticInsensitive], range: start..<line.endIndex) {
+            let before = range.lowerBound == line.startIndex ? nil : line[line.index(before: range.lowerBound)]
+            let wordStart = before.map { !$0.isLetter && !$0.isNumber } ?? true
+            var score = whole ? 3 : wordStart ? 2 : 1
+            if line.count > 120 { score = min(score, 1) }
+            found.append((range, score))
+            start = range.upperBound
+        }
+        return found
+    }
+
+    /// A menu shortcut as the menu shows it, e.g. ⇧⌘S. `modifiers` uses the AX bit flags:
+    /// 1 shift, 2 option, 4 control, 8 no command.
+    static func shortcut(_ key: String, modifiers: Int) -> String {
+        guard !key.isEmpty else { return "" }
+        var text = ""
+        if modifiers & 4 != 0 { text += "⌃" }
+        if modifiers & 2 != 0 { text += "⌥" }
+        if modifiers & 1 != 0 { text += "⇧" }
+        if modifiers & 8 == 0 { text += "⌘" }
+        return text + key.uppercased()
     }
 
     /// Front window first; inside a window, better matches, real controls, then reading order.
@@ -75,7 +113,13 @@ final class Walker {
     static let rowRoles: Set<String> = ["AXRow", "AXCell"]
     static let textRoles: Set<String> = ["AXTextField", "AXComboBox", "AXSearchField", "AXTextArea"]
     private static let clipRoles: Set<String> = ["AXScrollArea", "AXWebArea"]
-    private static let keys = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXPosition", "AXSize", "AXChildren"] as CFArray
+    /// Title, description (an icon's accessibility label) and help (its tooltip) are all searched.
+    private static let keys = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXHelp",
+                               "AXPosition", "AXSize", "AXChildren"] as CFArray
+    private static let menuKeys = ["AXTitle", "AXEnabled", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers",
+                                   "AXChildren"] as CFArray
+    /// Menu commands of the frontmost app rank after its focused window, before its other windows.
+    static let menuRank = -150_000
 
     struct Window {
         let element: AXUIElement
@@ -186,24 +230,31 @@ final class Walker {
         guard !stopped, depth < 64 else { return }
         var raw: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(element, Self.keys, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
-              let values = raw as? [Any], values.count == 7 else { return }
+              let values = raw as? [Any], values.count == 8 else { return }
         let role = values[0] as? String ?? ""
         let subrole = values[1] as? String ?? ""
         var frame = CGRect.null
-        if let origin = Self.point(values[4]), let size = Self.size(values[5]) {
+        if let origin = Self.point(values[5]), let size = Self.size(values[6]) {
             frame = CGRect(origin: origin, size: size)
         }
         let sized = !frame.isNull && frame.width >= 2 && frame.height >= 2
         // Scrolled away or outside the window: nothing below is visible either.
         if sized && !frame.intersects(clip) { return }
 
-        var label = [values[2], values[3]].compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
-        if label.isEmpty {
+        var names = [values[2], values[3], values[4]].compactMap { $0 as? String }.filter { !$0.isEmpty }
+        if (values[2] as? String ?? "").isEmpty && (values[3] as? String ?? "").isEmpty {
             if role == "AXStaticText" || role == "AXPopUpButton" {
-                label = Self.attribute(element, "AXValue") as? String ?? ""
+                if let value = Self.attribute(element, "AXValue") as? String, !value.isEmpty { names.insert(value, at: 0) }
             } else if Self.textRoles.contains(role) && role != "AXTextArea" {
-                label = Self.attribute(element, "AXPlaceholderValue") as? String ?? ""
+                if let hint = Self.attribute(element, "AXPlaceholderValue") as? String, !hint.isEmpty { names.append(hint) }
             }
+        }
+        let label = names.first ?? ""
+        // Whichever name matches best: the visible title, an icon's label, or its tooltip.
+        var matched = label, quality = 0
+        for name in names {
+            let score = Match.quality(name, query)
+            if score > quality { (matched, quality) = (name, score) }
         }
 
         let effectiveRole = subrole == "AXSearchField" ? "AXSearchField" : role
@@ -214,25 +265,22 @@ final class Walker {
             nextAncestor = Ancestor(element: element, role: effectiveRole, label: label, frame: frame)
         }
 
-        if !label.isEmpty, sized, frame.intersects(clip) {
-            let quality = Match.quality(label, query)
-            if quality > 0 {
-                if isControl || isRow {
-                    add(element, role: effectiveRole, label: label, frame: frame, quality: quality, in: window, into: &found)
-                } else if let ancestor, ancestor.frame.intersects(clip) {
-                    add(ancestor.element, role: ancestor.role, label: ancestor.label.isEmpty ? label : ancestor.label,
-                        frame: ancestor.frame, quality: quality, in: window, into: &found)
-                } else if let pressable = Self.pressable(from: element) {
-                    add(pressable.element, role: pressable.role, label: label, frame: pressable.frame,
-                        quality: quality, in: window, into: &found)
-                }
+        if quality > 0, sized, frame.intersects(clip) {
+            if isControl || isRow {
+                add(element, role: effectiveRole, label: matched, frame: frame, quality: quality, in: window, into: &found)
+            } else if let ancestor, ancestor.frame.intersects(clip) {
+                add(ancestor.element, role: ancestor.role, label: ancestor.label.isEmpty ? matched : ancestor.label,
+                    frame: ancestor.frame, quality: quality, in: window, into: &found)
+            } else if let pressable = Self.pressable(from: element) {
+                add(pressable.element, role: pressable.role, label: matched, frame: pressable.frame,
+                    quality: quality, in: window, into: &found)
             }
         }
 
         var childClip = clip
         if Self.clipRoles.contains(role) && sized { childClip = clip.intersection(frame) }
         if childClip.isNull { return }
-        var children = values[6] as? [AXUIElement] ?? []
+        var children = values[7] as? [AXUIElement] ?? []
         if role == "AXTable" || role == "AXOutline" || role == "AXList" {
             // Long lists list every row; only the visible ones matter.
             if let visible = Self.attribute(element, "AXVisibleRows") as? [AXUIElement] { children = visible }
@@ -248,10 +296,9 @@ final class Walker {
         let key = ElementKey(element: element)
         if seen.contains(key) {
             // Keep the best label quality for a control matched through several texts.
-            if let i = found.firstIndex(where: { CFEqual($0.element, element) }), found[i].quality < quality {
-                let old = found[i]
-                found[i] = Target(element: old.element, window: old.window, pid: old.pid, appName: old.appName,
-                                  label: old.label, role: old.role, frame: old.frame, rank: old.rank, quality: quality)
+            if let i = found.firstIndex(where: { $0.element.map { CFEqual($0, element) } ?? false }),
+               found[i].quality < quality {
+                found[i].quality = quality
             }
             return
         }
@@ -259,6 +306,53 @@ final class Walker {
         found.append(Target(element: element, window: window.element, pid: window.pid, appName: window.appName,
                             label: label.trimmingCharacters(in: .whitespacesAndNewlines), role: role, frame: frame,
                             rank: window.rank, quality: quality))
+    }
+
+    /// Enabled commands in an app's menu bar whose titles match, searched through submenus.
+    func menuCommands(pid: pid_t) -> [Target] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        guard let bar = Self.element(Self.attribute(app, "AXMenuBar")) else { return [] }
+        let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "App"
+        var found: [Target] = []
+        nodes = 0
+        for top in Self.attribute(bar, "AXChildren") as? [AXUIElement] ?? [] {
+            guard let title = Self.attribute(top, "AXTitle") as? String, !title.isEmpty,
+                  let frame = Self.frame(top) else { continue }
+            collectMenu(top, path: [title], barFrame: frame, pid: pid, appName: name, depth: 0, into: &found)
+        }
+        return found.enumerated().sorted {
+            ($0.element.quality, -$0.offset) > ($1.element.quality, -$1.offset)
+        }.map(\.element)
+    }
+
+    private func collectMenu(_ parent: AXUIElement, path: [String], barFrame: CGRect, pid: pid_t,
+                             appName: String, depth: Int, into found: inout [Target]) {
+        guard depth < 4, Date() < deadline else { return }
+        for menu in Self.attribute(parent, "AXChildren") as? [AXUIElement] ?? []
+        where Self.attribute(menu, "AXRole") as? String == "AXMenu" {
+            for item in Self.attribute(menu, "AXChildren") as? [AXUIElement] ?? [] {
+                nodes += 1
+                guard nodes < 3_000 else { return }
+                var raw: CFArray?
+                guard AXUIElementCopyMultipleAttributeValues(item, Self.menuKeys, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
+                      let values = raw as? [Any], values.count == 5,
+                      let title = values[0] as? String, !title.isEmpty else { continue } // separators
+                if !(values[4] as? [AXUIElement] ?? []).isEmpty {
+                    collectMenu(item, path: path + [title], barFrame: barFrame, pid: pid, appName: appName,
+                                depth: depth + 1, into: &found)
+                    continue
+                }
+                guard values[1] as? Bool != false else { continue }
+                let quality = Match.quality(title, query)
+                guard quality > 0 else { continue }
+                let keys = Match.shortcut(values[2] as? String ?? "", modifiers: values[3] as? Int ?? 0)
+                found.append(Target(element: item, window: nil, pid: pid, appName: appName, label: title,
+                                    role: "AXMenuItem", frame: barFrame, rank: Self.menuRank, quality: quality,
+                                    kind: .menu,
+                                    detail: "Menu: " + path.joined(separator: " › ") + (keys.isEmpty ? "" : "   " + keys)))
+            }
+        }
     }
 
     /// A clickable web element (a `div` with a click handler) around matching text.
@@ -314,7 +408,8 @@ final class Walker {
     }
 }
 
-/// Runs a search off the main thread and delivers each window's matches in z-order.
+/// Runs a search off the main thread. Each window's matches, the frontmost app's menu
+/// commands and the OCR hits are delivered as they are ready; the model orders them.
 final class Search {
     private let queue = DispatchQueue(label: "Hawkeye.search", qos: .userInitiated)
     private var generation = 0
@@ -323,12 +418,30 @@ final class Search {
         generation += 1
         let token = generation
         queue.async { [weak self] in
-            let scanner = Walker(query: query)
-            for window in scanner.windows() {
-                let matches = scanner.scan(window)
-                guard !matches.isEmpty else { continue }
+            let deliver = { (matches: [Target]) in
+                guard !matches.isEmpty else { return }
                 DispatchQueue.main.async { if self?.generation == token { found(matches) } }
             }
+            let walker = Walker(query: query)
+            let windows = walker.windows()
+            // OCR runs alongside the Accessibility walk and finds text it can't see.
+            let ocr = DispatchGroup()
+            ocr.enter()
+            Task.detached {
+                deliver(await ScreenText.find(query, windows: windows))
+                ocr.leave()
+            }
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            var menusDone = front == nil
+            for window in windows {
+                if !menusDone && window.rank > Walker.menuRank, let front {
+                    menusDone = true
+                    deliver(walker.menuCommands(pid: front))
+                }
+                deliver(walker.scan(window))
+            }
+            if !menusDone, let front { deliver(walker.menuCommands(pid: front)) }
+            _ = ocr.wait(timeout: .now() + 5)
             DispatchQueue.main.async { if self?.generation == token { done() } }
         }
     }

@@ -6,9 +6,18 @@ Press any button on screen from the keyboard.
    menu bar on displays without one).
 2. **Type a word** and press **Return**, e.g. `save`.
 3. The bubble flies to the best match. **Tab** / **Shift-Tab** (or the arrow keys) move it
-   between matches. Matches in the frontmost window come first, then other windows front to back.
-4. **Return** presses the selected control and Hawkeye disappears.
-   **Esc**, another double tap of ⌘, a mouse click or any ⌘ shortcut closes it. **Delete** or typing goes back to the query.
+   between matches. Matches come from three places:
+   - controls in on-screen windows, matched by their title, their accessibility label (what an
+     icon-only button is called for VoiceOver) or their tooltip;
+   - the frontmost app's **menu bar commands**, through every submenu (the chip shows the menu
+     path and shortcut, e.g. `Menu: File   ⌘T`);
+   - **text on screen**, read with macOS's built-in OCR (Vision) on every Return, for things the
+     accessibility tree doesn't expose, such as PDFs, canvases and images.
+
+   Order: the frontmost window, then its app's menu commands, then other windows front to back.
+4. **Return** presses the selected match, and the bubble flies back to the notch for the next
+   command. Hawkeye stays open, chaining commands, until **Esc** (or another double tap of ⌘).
+   A mouse click or a ⌘ shortcut also closes it. **Delete** or typing goes back to the query.
 
 ## Build and run
 
@@ -17,21 +26,23 @@ Press any button on screen from the keyboard.
 open dist/Hawkeye.app
 ```
 
-On first launch, grant **Accessibility** in System Settings → Privacy & Security. Hawkeye
-starts watching the keyboard as soon as the grant appears; no relaunch is needed.
+On first launch, grant two permissions in System Settings → Privacy & Security:
+- **Accessibility**, to see the keyboard and press controls. Hawkeye starts as soon as it's on.
+- **Screen & System Audio Recording**, for the OCR pass. macOS may ask you to quit and reopen
+  Hawkeye after turning it on. Without it, Hawkeye still works, just without OCR matches.
 
 The app is ad-hoc signed, like an Xcode "Sign to Run Locally" build, because macOS refuses to
 launch apps signed with an Apple Development certificate and no provisioning profile (it
 reports them as malware). macOS ties an ad-hoc grant to one exact build, so after each rebuild
-grant Accessibility again; `build.sh` clears the old entry so the prompt comes back.
+grant both permissions again; `build.sh` clears the old entries so the prompts come back.
 
 The menu bar scope icon also has **Open Hawkeye**.
 
 Developer tools:
 
 ```sh
-swift test                                  # double-tap detector and match ranking
-.build/debug/Hawkeye --dump save            # print ranked matches, no UI (needs AX access)
+swift test                                  # double-tap detector, matching, OCR words, shortcuts
+.build/debug/Hawkeye --dump save            # print matches from windows, menus and OCR, no UI
 .build/debug/Hawkeye --demo save            # open, type and search by itself, for screenshots
 .build/debug/Hawkeye --demo save --press    # ...then press the first match
 ```
@@ -48,8 +59,15 @@ swift test                                  # double-tap detector and match rank
   window z-order with the frontmost app's focused window first, and streams results per window.
   Text inside a button or link counts for that control. Ranking: whole label, then word start,
   then anywhere; then real controls; then reading order.
-- **Press** (`Press.swift`): raises the window if it is behind, then uses `AXPress`, focuses text
-  fields, or clicks the center of rows and cells.
+- **Menus**: the frontmost app's `AXMenuBar` is walked through submenus; enabled items whose
+  titles match become targets, highlighted on their menu-bar title.
+- **OCR** (`ScreenText.swift`): each display is captured with ScreenCaptureKit (without
+  Hawkeye's own windows) and read with `VNRecognizeTextRequest`. Each occurrence is boxed at the
+  word, assigned to the frontmost window under it, and dropped if it sits on a control already
+  found. It runs alongside the accessibility walk (about 0.35 s on a Retina display).
+- **Press** (`Press.swift`): menu commands get `AXPress` without opening the menu; controls are
+  raised if behind, then pressed (text fields focused, rows clicked); OCR text is clicked after
+  bringing its app forward.
 
 ## Limits
 

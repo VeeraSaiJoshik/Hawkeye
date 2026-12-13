@@ -1,7 +1,8 @@
 import AppKit
 import ApplicationServices
 
-/// Hawkeye mode: double tap ⌘ → type a word → Return → Tab through matches → Return presses.
+/// Hawkeye mode: double tap ⌘ → type a word → Return → Tab through matches → Return presses,
+/// then the bubble returns for the next command until Esc.
 final class Controller {
     let tap = KeyTap()
     let model = Model()
@@ -53,14 +54,18 @@ final class Controller {
             // Back to the query: edit it and search again.
             search.cancel()
             model.searching = false
-            model.targets = []
-            model.selected = 0
+            model.clearResults()
             model.phase = .typing
             if case .type(let text) = command { model.query += text }
             if command == .backspace, !model.query.isEmpty { model.query.removeLast() }
             if command == .clear { model.query = "" }
+        case (.pressing, .type(let text)):
+            // Already typing the next command while the press animates.
+            model.reset()
+            model.phase = .typing
+            model.query = text
         case (_, .cancel):
-            close(pressed: false)
+            close()
         default:
             break
         }
@@ -69,8 +74,7 @@ final class Controller {
     func submit() {
         let query = model.query.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return }
-        model.targets = []
-        model.selected = 0
+        model.clearResults()
         model.message = nil
         model.searching = true
         search.run(query, found: { [weak self] matches in
@@ -87,18 +91,26 @@ final class Controller {
         })
     }
 
+    /// Press, pulse the ring, then fly back to the notch for the next command. Keys stay
+    /// captured the whole time; only Esc (or a double tap of ⌘) ends the chain.
     private func pressSelected() {
         guard let target = model.current?.target else { return }
-        close(pressed: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { Presser.press(target) }
+        search.cancel()
+        model.searching = false
+        model.phase = .pressing
+        Presser.press(target)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [model] in
+            guard model.phase == .pressing else { return }
+            model.reset()
+            model.phase = .typing
+        }
     }
 
-    func close(pressed: Bool) {
+    func close() {
         guard model.phase != .hidden else { return }
         tap.capturing = false
         search.cancel()
         model.searching = false
-        model.pressed = pressed
         model.phase = .leaving
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.model.phase == .leaving else { return }

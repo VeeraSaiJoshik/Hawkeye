@@ -22,7 +22,7 @@ struct Shown: Identifiable {
 
 @Observable
 final class Model {
-    enum Phase { case hidden, emerging, typing, targeting, leaving }
+    enum Phase { case hidden, emerging, typing, targeting, pressing, leaving }
 
     var phase: Phase = .hidden
     var query = "" { didSet { layoutBar() } }
@@ -30,8 +30,10 @@ final class Model {
     var message: String?
     var targets: [Shown] = []
     var selected = 0
-    var pressed = false
     var shakes = 0
+    /// Set once Tab moves the selection; until then, a better match arriving takes the lead.
+    private var moved = false
+    private var nextID = 0
     /// The notch (or a sliver under the menu bar) the bubble grows out of.
     private(set) var home = CGRect.zero
     private(set) var hasNotch = false
@@ -44,9 +46,8 @@ final class Model {
         case .hidden, .emerging: return home
         case .typing: return bar
         case .targeting: return current.map { $0.rect.insetBy(dx: -9, dy: -8) } ?? bar
-        case .leaving:
-            if pressed, let current { return current.rect.insetBy(dx: -16, dy: -12) }
-            return home
+        case .pressing: return current.map { $0.rect.insetBy(dx: -15, dy: -13) } ?? bar
+        case .leaving: return home
         }
     }
 
@@ -54,8 +55,8 @@ final class Model {
         switch phase {
         case .hidden, .emerging: return hasNotch ? 10 : 8
         case .typing: return bar.height / 2
-        case .targeting: return min(16, bubble.height / 2)
-        case .leaving: return pressed ? min(18, bubble.height / 2) : (hasNotch ? 10 : 8)
+        case .targeting, .pressing: return min(16, bubble.height / 2)
+        case .leaving: return hasNotch ? 10 : 8
         }
     }
 
@@ -71,24 +72,52 @@ final class Model {
             let menuBar = max(frame.maxY - screen.visibleFrame.maxY, 24)
             home = CGRect(x: frame.midX - 90, y: frame.maxY - menuBar - 2, width: 180, height: 2)
         }
-        query = ""
-        message = nil
-        targets = []
-        selected = 0
-        pressed = false
-        searching = false
+        reset()
         layoutBar()
         phase = .emerging
     }
 
+    /// Clear the query and results, ready for the next command.
+    func reset() {
+        query = ""
+        message = nil
+        clearResults()
+        searching = false
+    }
+
+    func clearResults() {
+        targets = []
+        selected = 0
+        moved = false
+    }
+
+    /// Merge newly found matches, keeping z-order rank and the order each source gave.
+    /// OCR text that sits on a control already found is dropped in favour of the control.
     func add(_ matches: [Target]) {
-        let start = targets.count
-        targets += matches.enumerated().map { Shown(id: start + $0.offset, target: $0.element) }
+        var list = targets
+        for match in matches where match.kind != .text {
+            list.removeAll { $0.target.kind == .text && Self.covers(match.frame, $0.target.frame) }
+        }
+        for match in matches {
+            if match.kind == .text && list.contains(where: { Self.covers($0.target.frame, match.frame) }) { continue }
+            list.append(Shown(id: nextID, target: match))
+            nextID += 1
+        }
+        let keep = current?.id
+        targets = list.enumerated()
+            .sorted { ($0.element.target.rank, $0.offset) < ($1.element.target.rank, $1.offset) }
+            .map(\.element)
+        selected = moved ? (targets.firstIndex { $0.id == keep } ?? 0) : 0
     }
 
     func move(_ step: Int) {
         guard !targets.isEmpty else { return }
+        moved = true
         selected = (selected + step + targets.count) % targets.count
+    }
+
+    private static func covers(_ outer: CGRect, _ inner: CGRect) -> Bool {
+        outer.insetBy(dx: -4, dy: -4).contains(CGPoint(x: inner.midX, y: inner.midY))
     }
 
     private func layoutBar() {
@@ -147,7 +176,7 @@ struct ScreenOverlay: View {
             Color.clear
             if model.phase == .targeting {
                 ForEach(model.targets) { shown in
-                    if shown.id != model.selected { Outline(shown: shown, rect: local(shown.rect)) }
+                    if shown.id != model.current?.id { Outline(shown: shown, rect: local(shown.rect)) }
                 }
                 .transition(.opacity)
             }
@@ -179,8 +208,8 @@ private struct Bubble: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: model.corner, style: .continuous)
-        let emerging = model.phase == .emerging || (model.phase == .leaving && !model.pressed)
-        let targeting = model.phase == .targeting || (model.phase == .leaving && model.pressed)
+        let emerging = model.phase == .emerging || model.phase == .leaving
+        let targeting = model.phase == .targeting || model.phase == .pressing
         ZStack {
             if targeting {
                 // A glass frame with an open center, so the control itself stays readable.
@@ -208,7 +237,7 @@ private struct Bubble: View {
             }
         }
         .frame(width: max(rect.width, 1), height: max(rect.height, 1))
-        .opacity(model.phase == .hidden || (!model.hasNotch && emerging) || (model.pressed && model.phase == .leaving) ? 0 : 1)
+        .opacity(model.phase == .hidden || (!model.hasNotch && emerging) ? 0 : 1)
         .modifier(Shake(amount: CGFloat(model.shakes)))
         .position(x: rect.midX, y: rect.midY)
         .animation(.easeInOut(duration: 0.45), value: model.shakes)
@@ -277,8 +306,9 @@ private struct Chip: View {
                 Text(shown.target.label.isEmpty ? shown.target.role : shown.target.label)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                    .frame(maxWidth: 260, alignment: .leading)
-                Text(shown.target.occluded ? "\(shown.target.appName) · behind another window" : shown.target.appName)
+                    .frame(maxWidth: 300, alignment: .leading)
+                Text(shown.target.detail
+                     ?? (shown.target.occluded ? "\(shown.target.appName) · behind another window" : shown.target.appName))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }

@@ -45,4 +45,19 @@ private func run(_ inputs: [DoubleTap.Input]) -> [Int] {
         #expect(Match.quality("Open", "save") == 0)
         #expect(Match.quality("Café  Menu", "cafe menu") == 3)
     }
+
+    @Test func ocrOccurrencesScoreEachPlaceTheWordAppears() {
+        let line = "2. Compute the following; recompute later"
+        let hits = Match.occurrences(of: "compute", in: line)
+        #expect(hits.map(\.quality) == [2, 1])
+        #expect(String(line[hits[0].range]) == "Compute")
+        #expect(Match.occurrences(of: "chat", in: "Chat").map(\.quality) == [3])
+    }
+
+    @Test func menuShortcutsReadLikeTheMenu() {
+        #expect(Match.shortcut("t", modifiers: 0) == "⌘T")
+        #expect(Match.shortcut("S", modifiers: 1) == "⇧⌘S")
+        #expect(Match.shortcut("E", modifiers: 4) == "⌃⌘E")
+        #expect(Match.shortcut("", modifiers: 0) == "")
+    }
 }

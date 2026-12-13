@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
             startWhenTrusted()
+            // Screen Recording lets each search also read on-screen text with OCR.
+            if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
         }
 
         if let demo {
@@ -87,19 +89,36 @@ func dump(_ query: String) -> Never {
     let windows = walker.windows()
     print("\(windows.count) windows, front to back")
     var index = 0
+    func show(_ match: Target) {
+        index += 1
+        let f = match.frame
+        print(String(format: "  %2d. q%d %@ \"%@\" at (%.0f, %.0f) %.0f×%.0f%@%@", index, match.quality,
+                     match.role, String(match.label.prefix(60)), f.minX, f.minY, f.width, f.height,
+                     match.occluded ? " [behind]" : "", match.detail.map { " — \($0)" } ?? ""))
+    }
+    if let front = NSWorkspace.shared.frontmostApplication {
+        let menus = walker.menuCommands(pid: front.processIdentifier)
+        print("· \(front.localizedName ?? "") menu bar — \(menus.count) matches")
+        menus.forEach(show)
+    }
     for window in windows {
         let start = Date()
         let matches = walker.scan(window)
         let ms = Int(Date().timeIntervalSince(start) * 1000)
         print("· \(window.appName) rank \(window.rank) — \(matches.count) matches in \(ms) ms")
-        for match in matches {
-            index += 1
-            let f = match.frame
-            print(String(format: "  %2d. q%d %@ \"%@\" at (%.0f, %.0f) %.0f×%.0f%@", index, match.quality,
-                         match.role, String(match.label.prefix(60)), f.minX, f.minY, f.width, f.height,
-                         match.occluded ? " [behind]" : ""))
-        }
+        matches.forEach(show)
     }
+    let start = Date()
+    let done = DispatchSemaphore(value: 0)
+    var text: [Target] = []
+    Task.detached {
+        text = await ScreenText.find(query, windows: windows)
+        done.signal()
+    }
+    done.wait()
+    let ms = Int(Date().timeIntervalSince(start) * 1000)
+    print("· OCR — \(text.count) matches in \(ms) ms\(CGPreflightScreenCaptureAccess() ? "" : " (no Screen Recording access)")")
+    text.forEach(show)
     exit(0)
 }
 

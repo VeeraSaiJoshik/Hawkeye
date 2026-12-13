@@ -1,31 +1,48 @@
 import AppKit
 import ApplicationServices
 
-/// Brings a target's window forward if needed, then presses, focuses or clicks it.
+/// Presses a target: menu commands through Accessibility, controls with AXPress (raising
+/// their window first if needed), and OCR text with a click.
 enum Presser {
     private static let queue = DispatchQueue(label: "Hawkeye.press", qos: .userInitiated)
 
     static func press(_ target: Target) {
         queue.async {
-            let app = AXUIElementCreateApplication(target.pid)
-            AXUIElementSetMessagingTimeout(app, 0.5)
-            let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
-            let focused = Walker.element(Walker.attribute(app, "AXFocusedWindow"))
-            let raise = !frontmost || target.occluded || focused.map { !CFEqual($0, target.window) } ?? true
-            if raise {
-                // Accessibility can bring an app forward even when a background app may not.
-                AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-                AXUIElementPerformAction(target.window, kAXRaiseAction as CFString)
-                AXUIElementSetAttributeValue(target.window, kAXMainAttribute as CFString, kCFBooleanTrue)
-                DispatchQueue.main.sync { _ = NSRunningApplication(processIdentifier: target.pid)?.activate() }
-                usleep(180_000)
+            switch target.kind {
+            case .menu:
+                // Menu bar commands can be pressed without opening the menu.
+                if let item = target.element { AXUIElementPerformAction(item, kAXPressAction as CFString) }
+            case .text:
+                // Visible text belongs to the frontmost window under it; bring its app forward
+                // so the click acts instead of only focusing the window.
+                bringForward(target, raise: false)
+                click(CGPoint(x: target.frame.midX, y: target.frame.midY))
+            case .control:
+                bringForward(target, raise: true)
+                perform(target)
             }
-            perform(target)
         }
     }
 
+    private static func bringForward(_ target: Target, raise: Bool) {
+        let app = AXUIElementCreateApplication(target.pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+        let focused = Walker.element(Walker.attribute(app, "AXFocusedWindow"))
+        let behind = target.window.map { window in focused.map { !CFEqual($0, window) } ?? true } ?? false
+        guard !frontmost || (raise && (target.occluded || behind)) else { return }
+        // Accessibility can bring an app forward even when a background app may not.
+        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        if raise, let window = target.window {
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+            AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        }
+        DispatchQueue.main.sync { _ = NSRunningApplication(processIdentifier: target.pid)?.activate() }
+        usleep(180_000)
+    }
+
     private static func perform(_ target: Target) {
-        let element = target.element
+        guard let element = target.element else { return }
         if Walker.textRoles.contains(target.role) {
             if AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success { return }
         } else if !Walker.rowRoles.contains(target.role) {

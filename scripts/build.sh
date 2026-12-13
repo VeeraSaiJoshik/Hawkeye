@@ -25,5 +25,6 @@ if [[ "$identity" == "-" ]]; then
   # An ad-hoc grant is tied to this exact build. Clear the stale entry so macOS asks again
   # instead of showing Hawkeye as allowed while the new build is not.
   tccutil reset Accessibility local.hawkeye.app >/dev/null 2>&1 || true
+  tccutil reset ScreenCapture local.hawkeye.app >/dev/null 2>&1 || true
 fi
 echo "Built $PWD/dist/Hawkeye.app (signed: $identity)"
