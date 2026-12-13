@@ -198,9 +198,13 @@ private struct Bubble: View {
                     .glassEffect(.regular, in: shape)
                 Prompt(model: model)
                     .opacity(model.phase == .typing ? 1 : 0)
+                    // Appear once the bubble has mostly grown, not squeezed inside the notch.
+                    .animation(model.phase == .typing ? .easeIn(duration: 0.18).delay(0.16) : .easeOut(duration: 0.1),
+                               value: model.phase)
             }
             if model.hasNotch {
                 shape.fill(.black).opacity(emerging ? 1 : 0).allowsHitTesting(false)
+                    .animation(.easeInOut(duration: 0.38), value: emerging)
             }
         }
         .frame(width: max(rect.width, 1), height: max(rect.height, 1))

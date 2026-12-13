@@ -36,7 +36,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.controller.open()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
                     for character in demo { self.controller.handle(.type(String(character))) }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.controller.handle(.submit) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        self.controller.handle(.submit)
+                        // `--press`: then press the first match, as Return would.
+                        guard CommandLine.arguments.contains("--press") else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.controller.handle(.submit) }
+                    }
                 }
             }
         }
@@ -60,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openHawkeye() {
+        // Without the tap, Esc and clicks would never reach Hawkeye and the overlay would stick.
+        guard controller.tap.running else { return requestAccess() }
         // Let the menu close first so the frontmost app is the one you were using.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.controller.open() }
     }

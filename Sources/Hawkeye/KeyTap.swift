@@ -28,7 +28,14 @@ final class KeyTap {
     var running: Bool { tap != nil }
 
     private var tap: CFMachPort?
-    private var detector = ChordDetector()
+    private var detector: ChordDetector = {
+        var detector = ChordDetector()
+        // `defaults write local.hawkeye.app passThrough -int 1` lets only one chord key reach
+        // the app, at the cost of a short delay when two home-row keys overlap while typing.
+        let passThrough = UserDefaults.standard.integer(forKey: "passThrough")
+        if (1...3).contains(passThrough) { detector.passThrough = passThrough }
+        return detector
+    }()
     private var queue: [CGEvent] = []
     private var expiry: Timer?
     /// Keys whose keyDown was dropped: their keyUp is dropped too.

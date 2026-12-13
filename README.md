@@ -30,6 +30,7 @@ Developer tools:
 swift test                                  # chord detector and match ranking
 .build/debug/Hawkeye --dump save            # print ranked matches, no UI (needs AX access)
 .build/debug/Hawkeye --demo save            # open, type and search by itself, for screenshots
+.build/debug/Hawkeye --demo save --press    # ...then press the first match
 ```
 
 ## How it works
@@ -50,10 +51,17 @@ swift test                                  # chord detector and match ranking
 
 ## Limits
 
+- **Two chord keys reach the app before the chord is recognized.** In a text field Hawkeye
+  deletes them, but in apps with single-key shortcuts they still act: on YouTube `j k l f`
+  seek, pause and go full screen, and Gmail with shortcuts on reacts too. To let only one key
+  through, at the cost of a short delay when two home-row keys overlap while typing:
+  `defaults write local.hawkeye.app passThrough -int 1`, then relaunch.
+- Some keyboards can't report six keys held at once (limited rollover), so the chord can't fire.
 - Password fields and Terminal's Secure Keyboard Entry turn on secure input, which hides keys
   from every event tap, so the chord can't fire there.
 - Only visible windows on the current Space are searched; background browser tabs, minimized
-  windows and closed menus aren't.
+  windows, closed menus and windows on other Spaces (including behind a full-screen app) aren't.
+- The frontmost app's windows always rank first, even if another app's floating panel is on top.
 - Chromium and Electron apps build their web accessibility tree on request. Hawkeye asks as soon
   as it opens, but the very first search in such an app can miss web content.
 - Labels are read locally to find matches and are never stored or sent anywhere.
