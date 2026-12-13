@@ -18,9 +18,12 @@ open dist/Hawkeye.app
 ```
 
 On first launch, grant **Accessibility** in System Settings → Privacy & Security. Hawkeye
-starts watching the keyboard as soon as the grant appears; no relaunch is needed. The build
-signs with your first Apple Development identity (override with `SIGN_IDENTITY=...`), so the
-grant survives rebuilds. An ad-hoc signature would reset it every time.
+starts watching the keyboard as soon as the grant appears; no relaunch is needed.
+
+The app is ad-hoc signed, like an Xcode "Sign to Run Locally" build, because macOS refuses to
+launch apps signed with an Apple Development certificate and no provisioning profile (it
+reports them as malware). macOS ties an ad-hoc grant to one exact build, so after each rebuild
+grant Accessibility again; `build.sh` clears the old entry so the prompt comes back.
 
 The menu bar scope icon has **Open Hawkeye** if you want to open it without the chord.
 
