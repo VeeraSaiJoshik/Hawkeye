@@ -43,7 +43,7 @@ final class Model {
         switch phase {
         case .hidden, .emerging: return home
         case .typing: return bar
-        case .targeting: return current.map { $0.rect.insetBy(dx: -7, dy: -5) } ?? bar
+        case .targeting: return current.map { $0.rect.insetBy(dx: -9, dy: -8) } ?? bar
         case .leaving:
             if pressed, let current { return current.rect.insetBy(dx: -16, dy: -12) }
             return home
@@ -54,7 +54,7 @@ final class Model {
         switch phase {
         case .hidden, .emerging: return hasNotch ? 10 : 8
         case .typing: return bar.height / 2
-        case .targeting: return min(14, bubble.height / 2)
+        case .targeting: return min(16, bubble.height / 2)
         case .leaving: return pressed ? min(18, bubble.height / 2) : (hasNotch ? 10 : 8)
         }
     }
@@ -183,12 +183,15 @@ private struct Bubble: View {
         let targeting = model.phase == .targeting || (model.phase == .leaving && model.pressed)
         ZStack {
             if targeting {
-                shape.fill(.clear)
-                    .glassEffect(.clear.tint(.cyan.opacity(0.10)), in: shape)
+                // A glass frame with an open center, so the control itself stays readable.
+                let ring = Ring(corner: model.corner, width: 6)
+                ring.fill(.clear)
+                    .glassEffect(.regular.tint(.cyan.opacity(0.25)), in: ring)
+                shape.inset(by: 6).strokeBorder(.white.opacity(0.9), lineWidth: 1)
                 shape.strokeBorder(
                     LinearGradient(colors: [.white, .cyan, .white.opacity(0.8)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 2.5)
+                    lineWidth: 1.5)
                     .shadow(color: .cyan.opacity(0.9), radius: 8)
             } else {
                 shape.fill(.clear)
@@ -286,6 +289,29 @@ private struct Chip: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .glassEffect(.regular, in: Capsule())
+    }
+}
+
+/// A rounded-rectangle frame. The inner edge is wound the opposite way, so it is a hole.
+private struct Ring: Shape {
+    var corner: CGFloat
+    var width: CGFloat
+
+    var animatableData: CGFloat {
+        get { corner }
+        set { corner = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(roundedRect: rect, cornerRadius: corner, style: .continuous)
+        let inner = rect.insetBy(dx: width, dy: width)
+        guard inner.width > 0, inner.height > 0 else { return path }
+        let hole = Path(roundedRect: inner, cornerRadius: max(corner - width, 2), style: .continuous)
+        // Mirroring about the vertical center line reverses the winding direction.
+        let mirror = CGAffineTransform(translationX: inner.midX, y: 0).scaledBy(x: -1, y: 1)
+            .translatedBy(x: -inner.midX, y: 0)
+        path.addPath(hole, transform: mirror)
+        return path
     }
 }
 

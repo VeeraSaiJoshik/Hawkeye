@@ -24,12 +24,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Quit Hawkeye", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        startWhenTrusted()
+        if demo == nil {
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+            startWhenTrusted()
+        }
 
         if let demo {
-            // `--demo <word>`: open, type and search without the keyboard, for screenshots.
+            // `--demo <word>`: open, type and search without touching the keyboard, for screenshots.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                 self.controller.open()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
