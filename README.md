@@ -5,10 +5,15 @@ Press any button on screen from the keyboard.
 1. **Double tap ⌘** (either side). A glass bubble grows out of the notch (or drops from the
    menu bar on displays without one).
 2. **Type a word** and press **Return**, e.g. `save`.
-3. The bubble flies to the best match. **Tab** / **Shift-Tab** step through the matches. The
-   **arrow keys** move the ring from the selected match to the nearest control in that direction
-   (any button, link, field or row in the same window, web page or app), so you can lock onto
-   one match and walk to its neighbours. Tab returns to the matches.
+3. The bubble flies to the best match. **Tab** / **Shift-Tab** step through the matches.
+   **⌘⇧ + arrow keys** move the ring to the nearest clickable control in that direction (any
+   button, link, field or row in the same window, web page or app). They work from a match, and
+   also straight from the query bubble, before searching: then they start from the app's focused
+   control, else the mouse pointer, else the window's corner. Tab returns to the matches.
+
+   Plain **↑ ↓ ← →** and trackpad or mouse scrolling go to the app as usual, so the page or the
+   scroll view you are in scrolls while Hawkeye stays open. The highlights follow their controls
+   once the scroll settles; OCR text, which can't be followed, is dropped.
 
    Only what is actually visible counts: a window fully covered by others is skipped, and so is
    a control whose center is under another window. Matches are ordered:
@@ -59,7 +64,8 @@ Developer tools:
 ```sh
 swift test                                  # double-tap detector, matching, OCR words, shortcuts
 .build/debug/Hawkeye --dump save            # print matches from windows, menus and OCR, no UI
-.build/debug/Hawkeye --controls             # list what the arrow keys can reach in the front window
+.build/debug/Hawkeye --controls             # list what ⌘⇧ arrows can reach in the front window
+.build/debug/Hawkeye --nav-demo down,right  # open and move with ⌘⇧ arrows, without the keyboard
 .build/debug/Hawkeye --demo save            # open, type and search by itself, for screenshots
 .build/debug/Hawkeye --demo save --press    # ...then press the first match
 ```
@@ -86,7 +92,7 @@ swift test                                  # double-tap detector, matching, OCR
   (`AXUIElementCopyElementAtPosition`); if a button, link or row hugging the word contains it,
   the hit becomes that control (and a control already found by label is promoted to text).
   Otherwise it stays text and is clicked. It runs alongside the accessibility walk (0.4–1 s).
-- **Arrows** (`Nav` in `Search.swift`): on the first arrow press the window is walked once more
+- **⌘⇧ arrows** (`Nav` in `Search.swift`): on the first press the window is walked once more
   for every visible control. The pick prefers controls in line with the current one (same row
   for ←/→, same column for ↑/↓), then the nearest center.
 - **Press** (`Press.swift`): menu commands get `AXPress` without opening the menu; controls are
@@ -101,8 +107,8 @@ swift test                                  # double-tap detector, matching, OCR
   windows, closed menus and windows on other Spaces (including behind a full-screen app) aren't.
 - The frontmost app's windows rank first within each group, even if another app's floating
   panel is on top.
-- Arrow keys stay inside one window. Menu-command matches have no window, so there the arrows
-  step through matches like Tab.
+- ⌘⇧ arrows stay inside one window, and take ⌘⇧ + arrow (text selection) from the app while
+  Hawkeye is open. Menu-command matches have no window, so there they step through matches.
 - Chromium and Electron apps build their web accessibility tree on request. Hawkeye asks as soon
   as it opens, but the very first search in such an app can miss web content.
 - Labels are read locally to find matches and are never stored or sent anywhere.

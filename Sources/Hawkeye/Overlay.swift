@@ -142,6 +142,31 @@ final class Model {
         selected = (selected + step + targets.count) % targets.count
     }
 
+    /// After a scroll: move each highlight to its control's new place; drop those that can't be
+    /// followed. With nothing left, go back to the query.
+    func reframe(_ shown: [Shown], _ frames: [CGRect?]) {
+        var moved: [Int: CGRect] = [:]
+        for (item, frame) in zip(shown, frames) { if let frame { moved[item.id] = frame } }
+        let keep = targets.indices.contains(selected) ? targets[selected].id : nil
+        targets = targets.compactMap { item in
+            guard let frame = moved[item.id] else { return nil }
+            var target = item.target
+            target.frame = frame
+            return Shown(id: item.id, target: target)
+        }
+        selected = targets.firstIndex { $0.id == keep } ?? 0
+        if let item = focus {
+            if let frame = moved[item.id] {
+                var target = item.target
+                target.frame = frame
+                focus = Shown(id: item.id, target: target)
+            } else {
+                focus = nil
+            }
+        }
+        if targets.isEmpty && focus == nil && phase == .targeting { phase = .typing }
+    }
+
     /// Arrows: put the ring on any control.
     func land(on target: Target) {
         moved = true
@@ -235,7 +260,7 @@ struct ScreenOverlay: View {
     private func chipCenter(for rect: CGRect) -> CGPoint {
         let below = rect.maxY + 26
         let y = below + 20 < screen.height ? below : rect.minY - 26
-        let x = min(max(rect.midX, 200), screen.width - 200)
+        let x = min(max(rect.midX, 260), screen.width - 260)
         return CGPoint(x: x, y: y)
     }
 }
@@ -353,10 +378,12 @@ private struct Chip: View {
                     .foregroundStyle(.secondary)
             }
             Divider().frame(height: 22)
-            Text(model.focus != nil ? "←↑↓→" : "\(model.selected + 1) of \(model.targets.count)\(model.searching ? "+" : "")")
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.secondary)
-            Text("⇥  ←↑↓→  ↩  esc")
+            if model.focus == nil {
+                Text("\(model.selected + 1) of \(model.targets.count)\(model.searching ? "+" : "")")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Text(model.focus == nil ? "⇥  ↩  esc" : "⌘⇧ arrows  ↩  esc")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.tertiary)
         }

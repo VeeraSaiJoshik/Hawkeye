@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var screen: NSMenuItem!
     var poll: Timer?
     var demo: String?
+    var navDemo: [String]?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -28,11 +29,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Quit Hawkeye", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
-        if demo == nil {
+        if demo == nil && navDemo == nil {
             // Without Accessibility, the ⌘ double tap still works: it asks for what is missing.
             startWhenTrusted()
         }
 
+        if let steps = navDemo {
+            // `--nav-demo down,right`: open and move with ⌘⇧ + arrows, without the keyboard.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.controller.open() }
+            for (i, step) in steps.enumerated() {
+                let direction: Nav.Direction = ["up": .up, "down": .down, "left": .left][step] ?? .right
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8 + Double(i) * 1.5) {
+                    self.controller.handle(.arrow(direction))
+                }
+            }
+            return
+        }
         if let demo {
             // `--demo <word>`: open, type and search without touching the keyboard, for screenshots.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -163,6 +175,9 @@ if arguments.contains("--controls") { controls() }
 let app = NSApplication.shared
 let delegate = AppDelegate()
 if let i = arguments.firstIndex(of: "--demo"), i + 1 < arguments.count { delegate.demo = arguments[i + 1] }
+if let i = arguments.firstIndex(of: "--nav-demo"), i + 1 < arguments.count {
+    delegate.navDemo = arguments[i + 1].split(separator: ",").map(String.init)
+}
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()

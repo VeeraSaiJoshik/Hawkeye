@@ -20,7 +20,7 @@ struct Target {
     let role: String
     /// Global frame with a top-left origin (Accessibility and CGWindow coordinates).
     /// For a menu command, the frame of its menu in the menu bar.
-    let frame: CGRect
+    var frame: CGRect
     /// Window z-order: lower is nearer the front. The frontmost app always comes first.
     let rank: Int
     var quality: Int
@@ -541,6 +541,44 @@ final class Search {
     }
 
     func cancel() { generation += 1 }
+
+    /// Where each target is now, after a scroll: nil when it can't be followed (OCR text) or
+    /// has left its window. Menu commands stay put.
+    func reframe(_ targets: [Target], done: @escaping ([CGRect?]) -> Void) {
+        queue.async {
+            let frames = targets.map { target -> CGRect? in
+                if target.kind == .menu { return target.frame }
+                guard let element = target.element, let frame = Walker.frame(element) else { return nil }
+                if let window = target.window, let bounds = Walker.frame(window),
+                   !bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) { return nil }
+                return frame
+            }
+            DispatchQueue.main.async { done(frames) }
+        }
+    }
+
+    /// The front app's focused window, every visible control in it, and where to start moving
+    /// from: its focused control if that is a small, visible one.
+    func frontControls(done: @escaping (_ window: AXUIElement?, _ bounds: CGRect, _ start: CGRect?, _ items: [Target]) -> Void) {
+        queue.async {
+            let walker = Walker(query: "", everything: true)
+            let windows = walker.windows()
+            guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                  let window = windows.first(where: { $0.pid == pid }) else {
+                DispatchQueue.main.async { done(nil, .zero, nil, []) }
+                return
+            }
+            let items = walker.controls(window)
+            var start: CGRect?
+            let app = AXUIElementCreateApplication(pid)
+            if let focused = Walker.element(Walker.attribute(app, "AXFocusedUIElement")),
+               let frame = Walker.frame(focused), frame.height < 200, frame.width < 800,
+               window.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+                start = frame
+            }
+            DispatchQueue.main.async { done(window.element, window.frame, start, items) }
+        }
+    }
 
     /// Every visible control in one window, for the arrow keys.
     func controls(in window: AXUIElement, done: @escaping ([Target]) -> Void) {

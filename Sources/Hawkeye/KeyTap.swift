@@ -2,7 +2,9 @@ import AppKit
 import ApplicationServices
 
 enum KeyCommand: Equatable {
-    case type(String), backspace, clear, next, previous, submit, cancel, arrow(Nav.Direction)
+    /// `arrow`: ⌘⇧ + an arrow key, moving between controls. `scrolled`: the page moved under
+    /// the highlights (a scroll gesture or a plain arrow key, both of which reach the app).
+    case type(String), backspace, clear, next, previous, submit, cancel, arrow(Nav.Direction), scrolled
 }
 
 private func tapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType,
@@ -35,7 +37,7 @@ final class KeyTap {
 
     func start() -> Bool {
         if running { return true }
-        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown]
+        let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .scrollWheel]
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                           options: .defaultTap, eventsOfInterest: mask,
@@ -92,6 +94,9 @@ final class KeyTap {
             _ = doubleTap.handle(.other)
             if capturing { onCommand(.cancel) }
             return pass
+        case .scrollWheel:
+            if capturing { onCommand(.scrolled) }
+            return pass
         default:
             break
         }
@@ -105,21 +110,28 @@ final class KeyTap {
     private func capture(_ code: Int, down: Bool, event: CGEvent) -> Unmanaged<CGEvent>? {
         // KeyUps of keys that went down before Hawkeye mode belong to the app.
         guard down else { return Unmanaged.passUnretained(event) }
+        let shift = event.flags.contains(.maskShift)
+        let option = event.flags.contains(.maskAlternate)
+        let directions: [Int: Nav.Direction] = [123: .left, 124: .right, 125: .down, 126: .up]
         if event.flags.contains(.maskCommand) {
+            if shift, let direction = directions[code] {
+                eaten.insert(code)
+                onCommand(.arrow(direction)) // ⌘⇧ + arrow: move between controls
+                return nil
+            }
             onCommand(.cancel) // let ⌘-shortcuts through and step aside
             return Unmanaged.passUnretained(event)
         }
+        if directions[code] != nil {
+            // Plain arrows belong to the app: they scroll the page or move in its list.
+            onCommand(.scrolled)
+            return Unmanaged.passUnretained(event)
+        }
         eaten.insert(code)
-        let shift = event.flags.contains(.maskShift)
-        let option = event.flags.contains(.maskAlternate)
         switch code {
         case 53: onCommand(.cancel)                          // esc
         case 36, 76: onCommand(.submit)                      // return, enter
         case 48: onCommand(shift ? .previous : .next)        // tab
-        case 123: onCommand(.arrow(.left))
-        case 124: onCommand(.arrow(.right))
-        case 125: onCommand(.arrow(.down))
-        case 126: onCommand(.arrow(.up))
         case 51: onCommand(option ? .clear : .backspace)     // delete
         default:
             if let text = NSEvent(cgEvent: event)?.characters,

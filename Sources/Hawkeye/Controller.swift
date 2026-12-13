@@ -13,6 +13,7 @@ final class Controller {
     private var navWindow: AXUIElement?
     private var navItems: [Target] = []
     private var navLoading = false
+    private var reframing: DispatchWorkItem?
 
     init() {
         tap.onActivate = { [weak self] in self?.activate() }
@@ -93,10 +94,12 @@ final class Controller {
             model.message = nil
         case (.typing, .submit):
             submit()
-        case (.typing, .next), (.typing, .previous), (.typing, .arrow):
+        case (.typing, .next), (.typing, .previous):
             if !model.targets.isEmpty { model.phase = .targeting }
-        case (.targeting, .arrow(let direction)):
+        case (.typing, .arrow(let direction)), (.targeting, .arrow(let direction)):
             step(direction)
+        case (_, .scrolled):
+            scrolled()
         case (.targeting, .next):
             model.move(1)
         case (.targeting, .previous):
@@ -161,33 +164,69 @@ final class Controller {
         }
     }
 
-    /// Move the ring to the nearest control that way, in the same window. Menu commands have
-    /// no window, so there the arrows step through the matches instead.
+    /// ⌘⇧ + arrow: move the ring to the nearest control that way, in the same window. With
+    /// nothing selected yet (the query bubble is up), start in the front app's window, from its
+    /// focused control, else the mouse pointer, else a corner. Menu commands have no window, so
+    /// there the arrows step through the matches instead.
     private func step(_ direction: Nav.Direction) {
-        guard let from = model.current?.target else { return }
-        guard from.kind != .menu, let window = from.window else {
-            model.move(direction == .down || direction == .right ? 1 : -1)
+        guard model.phase == .typing || model.phase == .targeting else { return }
+        if model.phase == .targeting, let from = model.current?.target {
+            guard from.kind != .menu, let window = from.window else {
+                model.move(direction == .down || direction == .right ? 1 : -1)
+                return
+            }
+            if let navWindow, CFEqual(navWindow, window) { return land(direction, from: from.frame) }
+            guard !navLoading else { return }
+            navLoading = true
+            search.controls(in: window) { [weak self] items in
+                guard let self else { return }
+                self.navLoading = false
+                self.navWindow = window
+                self.navItems = items
+                guard self.model.phase == .targeting, self.model.current?.target.frame == from.frame else { return }
+                self.land(direction, from: from.frame)
+            }
             return
         }
-        if let navWindow, CFEqual(navWindow, window) { return land(direction, from: from) }
         guard !navLoading else { return }
         navLoading = true
-        search.controls(in: window) { [weak self] items in
+        search.frontControls { [weak self] window, bounds, start, items in
             guard let self else { return }
             self.navLoading = false
+            guard let window, self.model.phase == .typing else { return }
             self.navWindow = window
             self.navItems = items
-            guard self.model.phase == .targeting, self.model.current?.target.frame == from.frame else { return }
+            let mouse = CGEvent(source: nil)?.location ?? .zero
+            let corner = direction == .up || direction == .left
+                ? CGPoint(x: bounds.maxX, y: bounds.maxY) : CGPoint(x: bounds.minX, y: bounds.minY)
+            let from = start ?? CGRect(origin: bounds.contains(mouse) ? mouse : corner, size: CGSize(width: 1, height: 1))
             self.land(direction, from: from)
         }
     }
 
-    private func land(_ direction: Nav.Direction, from: Target) {
-        guard let i = Nav.pick(from: from.frame, direction, among: navItems.map(\.frame)) else {
+    private func land(_ direction: Nav.Direction, from: CGRect) {
+        guard let i = Nav.pick(from: from, direction, among: navItems.map(\.frame)) else {
             model.shakes += 1 // nothing further that way
             return
         }
         model.land(on: navItems[i])
+        model.phase = .targeting
+    }
+
+    /// The app scrolled under Hawkeye: once it settles, move the highlights with their controls.
+    private func scrolled() {
+        forgetControls()
+        reframing?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.model.phase == .targeting else { return }
+            let shown = self.model.targets + (self.model.focus.map { [$0] } ?? [])
+            self.search.reframe(shown.map(\.target)) { [weak self] frames in
+                guard let self, self.model.phase == .targeting else { return }
+                self.model.reframe(shown, frames)
+            }
+        }
+        reframing = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
     }
 
     private func forgetControls() {
