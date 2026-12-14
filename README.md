@@ -16,6 +16,12 @@ Press any button on screen from the keyboard.
    scroll view you are in scrolls while Hawkeye stays open. The highlights follow their controls
    once the scroll settles; OCR text, which can't be followed, is dropped.
 
+   **⌥← / ⌥→** select the front window's scrollable areas one by one (Dia's sidebar, the
+   chat, an artifact panel; Finder's sidebar and file list). The first press picks the area
+   under the pointer, then they cycle left to right. While an area is selected, **↑ / ↓** scroll
+   it, and the pointer is moved into it so the trackpad scrolls it too. ⌘⇧ arrows move from it
+   to the controls inside; Return does nothing on an area.
+
    Only what is actually visible counts: a window fully covered by others is skipped, and so is
    a control whose center is under another window. Matches are ordered:
    1. **visible text**: words drawn on screen, from a control's title or caption, or read by
@@ -67,6 +73,8 @@ swift test                                  # double-tap detector, matching, OCR
 .build/debug/Hawkeye --dump save            # print matches from windows, menus and OCR, no UI
 .build/debug/Hawkeye --controls             # list what ⌘⇧ arrows can reach in the front window
 .build/debug/Hawkeye --nav-demo down,right  # open and move with ⌘⇧ arrows, without the keyboard
+.build/debug/Hawkeye --areas                # list the scrollable areas ⌥←/→ cycles through
+.build/debug/Hawkeye --nav-demo area+,area+ # select areas as ⌥→ would, without the keyboard
 .build/debug/Hawkeye --demo save            # open, type and search by itself, for screenshots
 .build/debug/Hawkeye --demo save --press    # ...then press the first match
 ```
@@ -96,6 +104,11 @@ swift test                                  # double-tap detector, matching, OCR
 - **⌘⇧ arrows** (`Nav` in `Search.swift`): on the first press the window is walked once more
   for every visible control. The pick prefers controls in line with the current one (same row
   for ←/→, same column for ↑/↓), then the nearest center.
+- **Scrollable areas** (`Panes` and `Walker.scrollAreas` in `Search.swift`): native
+  `AXScrollArea`s, web pages and frames (`AXWebArea`), and, inside web pages, boxes laid out
+  side by side as columns (Chromium doesn't say which of its boxes scroll). A box that only
+  wraps another, or is mostly split into areas, gives way to them. ↑/↓ post small pixel
+  scroll-wheel steps at the area, marked so the tap lets them through.
 - **Press** (`Press.swift`): menu commands get `AXPress` without opening the menu; controls are
   raised if behind, then pressed (text fields focused, rows clicked); OCR text is clicked after
   bringing its app forward.
@@ -110,6 +123,10 @@ swift test                                  # double-tap detector, matching, OCR
   panel is on top.
 - ⌘⇧ arrows stay inside one window, and take ⌘⇧ + arrow (text selection) from the app while
   Hawkeye is open. Menu-command matches have no window, so there they step through matches.
+- Scrollable areas inside a web page are found by layout, not by asking the page: two
+  scrolling boxes stacked one above the other (or a column that doesn't scroll) can show up
+  as one area, or as an area that doesn't move. ⌥←/→ also take word-by-word cursor movement
+  from the app while Hawkeye is open.
 - Chromium and Electron apps build their web accessibility tree on request. Hawkeye asks as soon
   as it opens, but the very first search in such an app can miss web content.
 - Labels are read locally to find matches and are never stored or sent anywhere.

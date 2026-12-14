@@ -3,7 +3,8 @@ import ApplicationServices
 
 /// One pressable thing whose label matches the query.
 struct Target {
-    enum Kind { case control, menu, text }
+    /// `scroll`: a scrollable area picked with ⌥←/→, scrolled rather than pressed.
+    enum Kind { case control, menu, text, scroll }
     /// Match order: words you can read on screen first, then icons known only by their
     /// accessibility label or tooltip, then commands hidden in the menu bar.
     enum Tier: Int, Comparable {
@@ -28,6 +29,55 @@ struct Target {
     var tier: Tier = .text
     /// The menu path and shortcut, or where OCR text was found.
     var detail: String? = nil
+}
+
+/// Picking a window's scrollable areas from candidate frames, kept free of Accessibility calls
+/// so it can be tested. Candidates are native scroll areas, web pages and frames, and the
+/// side-by-side columns of a web page (Chromium doesn't say which of its boxes scroll).
+enum Panes {
+    static let minWidth: CGFloat = 120
+    static let minHeight: CGFloat = 80
+
+    /// Children laid out as columns: at least two big boxes side by side, sharing most of their
+    /// height. Boxes stacked top to bottom (messages in a chat, cards in a feed) are not panes.
+    static func columns(_ frames: [CGRect]) -> [Int] {
+        let big = frames.indices.filter { frames[$0].width >= 160 && frames[$0].height >= 200 }
+        guard big.count >= 2 else { return [] }
+        for a in big {
+            for b in big where b > a {
+                let x = frames[a].intersection(frames[b])
+                let shared = min(frames[a].maxY, frames[b].maxY) - max(frames[a].minY, frames[b].minY)
+                let overlapping = !x.isNull && x.width > 8
+                if overlapping || shared < 0.5 * min(frames[a].height, frames[b].height) { return [] }
+            }
+        }
+        return big
+    }
+
+    /// The areas to cycle through, in reading order (left to right, then top to bottom).
+    /// A box that only wraps another (a scroll view around its web page, a panel around its
+    /// frame) gives way to the inner one, and a box split into areas gives way to them.
+    static func pick(_ frames: [CGRect]) -> [Int] {
+        func area(_ r: CGRect) -> CGFloat { r.width * r.height }
+        func inside(_ a: CGRect, _ b: CGRect) -> Bool { b.insetBy(dx: -4, dy: -4).contains(a) }
+        var keep = frames.indices.filter { frames[$0].width >= minWidth && frames[$0].height >= minHeight }
+        // Wrappers: the same area again, give or take a header.
+        keep = keep.filter { i in
+            !keep.contains { j in
+                guard j != i, inside(frames[j], frames[i]), area(frames[j]) >= 0.85 * area(frames[i]) else { return false }
+                return !inside(frames[i], frames[j]) || j > i // the same box twice: keep the later, inner one
+            }
+        }
+        // Containers mostly covered by the areas inside them.
+        keep = keep.filter { i in
+            let covered = keep.filter { $0 != i && inside(frames[$0], frames[i]) }.map { area(frames[$0]) }.reduce(0, +)
+            return covered < 0.7 * area(frames[i])
+        }
+        return keep.sorted { a, b in
+            let x = frames[a], y = frames[b]
+            return abs(x.minX - y.minX) > 8 ? x.minX < y.minX : x.minY < y.minY
+        }
+    }
 }
 
 /// Label matching and ordering, kept free of Accessibility calls so it can be tested.
@@ -402,6 +452,54 @@ final class Walker {
         return found.filter { visible(CGPoint(x: $0.frame.midX, y: $0.frame.midY), cgIndex: window.cgIndex) }
     }
 
+    /// The scrollable areas of a window, visible and in reading order (see `Panes`).
+    func scrollAreas(_ window: Window) -> [Target] {
+        let keys = ["AXRole", "AXTitle", "AXDescription", "AXPosition", "AXSize", "AXChildren"] as CFArray
+        typealias Node = (element: AXUIElement, role: String, label: String, frame: CGRect, children: [AXUIElement])
+        func read(_ element: AXUIElement) -> Node? {
+            var raw: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(element, keys, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
+                  let values = raw as? [Any], values.count == 6,
+                  let origin = Self.point(values[3]), let size = Self.size(values[4]) else { return nil }
+            let label = [values[1], values[2]].compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
+            return (element, values[0] as? String ?? "", label, CGRect(origin: origin, size: size),
+                    values[5] as? [AXUIElement] ?? [])
+        }
+        var found: [(element: AXUIElement, label: String, frame: CGRect)] = []
+        let budget = Date().addingTimeInterval(1.2)
+        nodes = 0
+        stopped = false
+        func visit(_ node: Node, depth: Int, clip: CGRect, web: Bool) {
+            nodes += 1
+            if nodes >= 12_000 || nodes % 100 == 0 && Date() >= budget { stopped = true }
+            guard !stopped, depth < 80 else { return }
+            let web = web || node.role == "AXWebArea"
+            if node.role == "AXScrollArea" || node.role == "AXWebArea" { found.append((node.element, node.label, node.frame)) }
+            let clip = node.role == "AXScrollArea" || node.role == "AXWebArea" ? clip.intersection(node.frame) : clip
+            guard !clip.isNull else { return }
+            // Boxes too small to hold an area are not opened.
+            let children = node.children.compactMap(read).filter {
+                $0.frame.width >= Panes.minWidth && $0.frame.height >= Panes.minHeight && $0.frame.intersects(clip)
+            }
+            if web {
+                for i in Panes.columns(children.map(\.frame)) {
+                    found.append((children[i].element, children[i].label, children[i].frame))
+                }
+            }
+            for child in children { visit(child, depth: depth + 1, clip: clip, web: web) }
+        }
+        if let root = read(window.element) { visit(root, depth: 0, clip: window.frame, web: false) }
+        // Only what is on screen: the part inside the window, with its center not covered.
+        let shown = found.map { $0.frame.intersection(window.frame) }
+        return Panes.pick(shown).compactMap { i in
+            let frame = shown[i]
+            guard visible(CGPoint(x: frame.midX, y: frame.midY), cgIndex: window.cgIndex) else { return nil }
+            return Target(element: found[i].element, window: window.element, pid: window.pid, appName: window.appName,
+                          label: found[i].label, role: "AXScrollArea", frame: frame, rank: window.rank,
+                          quality: 0, kind: .scroll)
+        }
+    }
+
     /// Enabled commands in an app's menu bar whose titles match, searched through submenus.
     func menuCommands(pid: pid_t) -> [Target] {
         let app = AXUIElementCreateApplication(pid)
@@ -543,11 +641,11 @@ final class Search {
     func cancel() { generation += 1 }
 
     /// Where each target is now, after a scroll: nil when it can't be followed (OCR text) or
-    /// has left its window. Menu commands stay put.
+    /// has left its window. Menu commands and scrollable areas stay put.
     func reframe(_ targets: [Target], done: @escaping ([CGRect?]) -> Void) {
         queue.async {
             let frames = targets.map { target -> CGRect? in
-                if target.kind == .menu { return target.frame }
+                if target.kind == .menu || target.kind == .scroll { return target.frame }
                 guard let element = target.element, let frame = Walker.frame(element) else { return nil }
                 if let window = target.window, let bounds = Walker.frame(window),
                    !bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) { return nil }
@@ -577,6 +675,20 @@ final class Search {
                 start = frame
             }
             DispatchQueue.main.async { done(window.element, window.frame, start, items) }
+        }
+    }
+
+    /// The front app's focused window and its scrollable areas, for ⌥←/→.
+    func scrollAreas(done: @escaping (_ window: AXUIElement?, _ areas: [Target]) -> Void) {
+        queue.async {
+            let walker = Walker(query: "", everything: true)
+            guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                  let window = walker.windows().first(where: { $0.pid == pid }) else {
+                DispatchQueue.main.async { done(nil, []) }
+                return
+            }
+            let areas = walker.scrollAreas(window)
+            DispatchQueue.main.async { done(window.element, areas) }
         }
     }
 

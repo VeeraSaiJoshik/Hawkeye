@@ -4,7 +4,10 @@ import ApplicationServices
 enum KeyCommand: Equatable {
     /// `arrow`: ⌘⇧ + an arrow key, moving between controls. `scrolled`: the page moved under
     /// the highlights (a scroll gesture or a plain arrow key, both of which reach the app).
+    /// `area`: ⌥←/→, the previous or next scrollable area. `scroll`: ↑/↓ while an area is
+    /// selected, which scroll it instead of reaching the app.
     case type(String), backspace, clear, next, previous, submit, cancel, arrow(Nav.Direction), scrolled
+    case area(Int), scroll(Nav.Direction)
 }
 
 private func tapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType,
@@ -23,6 +26,8 @@ final class KeyTap {
 
     var onActivate: () -> Void = {}
     var onCommand: (KeyCommand) -> Void = { _ in }
+    /// True while a scrollable area is selected, so ↑/↓ scroll it.
+    var scrollsArea: () -> Bool = { false }
     /// True while Hawkeye mode owns the keyboard.
     var capturing = false
     var running: Bool { tap != nil }
@@ -121,6 +126,16 @@ final class KeyTap {
             }
             onCommand(.cancel) // let ⌘-shortcuts through and step aside
             return Unmanaged.passUnretained(event)
+        }
+        if option, code == 123 || code == 124 {
+            eaten.insert(code)
+            onCommand(.area(code == 124 ? 1 : -1)) // ⌥←/→: cycle the window's scrollable areas
+            return nil
+        }
+        if !option, !shift, code == 125 || code == 126, scrollsArea() {
+            eaten.insert(code)
+            onCommand(.scroll(code == 125 ? .down : .up)) // scroll the selected area
+            return nil
         }
         if directions[code] != nil {
             // Plain arrows belong to the app: they scroll the page or move in its list.

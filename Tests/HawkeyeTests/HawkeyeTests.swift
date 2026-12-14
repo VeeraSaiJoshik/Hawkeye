@@ -98,3 +98,30 @@ private func run(_ inputs: [DoubleTap.Input]) -> [Int] {
         #expect(Nav.pick(from: grid[0], .down, among: [CGRect(x: -10, y: -10, width: 300, height: 40)]) == nil)
     }
 }
+
+@Suite struct PaneTests {
+    @Test func chatColumnsAreAreasButStackedMessagesAreNot() {
+        // claude.ai in Dia: the chat column and the artifact panel side by side.
+        let columns = [CGRect(x: 190, y: 81, width: 788, height: 869), CGRect(x: 979, y: 126, width: 485, height: 824),
+                       CGRect(x: 978, y: 81, width: 1, height: 869)]
+        #expect(Panes.columns(columns) == [0, 1])
+        // Messages stacked in the chat, each tall enough to look like a pane.
+        let messages = [CGRect(x: 216, y: 100, width: 736, height: 220), CGRect(x: 216, y: 340, width: 736, height: 260)]
+        #expect(Panes.columns(messages) == [])
+    }
+
+    @Test func wrappersAndSplitContainersGiveWayToTheirAreas() {
+        // Dia's window: the page's scroll view and web area (one box twice), split into the chat
+        // column and the artifact panel, whose frame sits just inside it, plus the sidebar.
+        let frames = [CGRect(x: 190, y: 81, width: 1274, height: 869),  // 0 scroll view
+                      CGRect(x: 190, y: 81, width: 1274, height: 869),  // 1 web page
+                      CGRect(x: 190, y: 81, width: 788, height: 869),   // 2 chat column
+                      CGRect(x: 979, y: 126, width: 485, height: 824),  // 3 artifact column
+                      CGRect(x: 979, y: 163, width: 485, height: 787),  // 4 artifact frame
+                      CGRect(x: 309, y: 45, width: 999, height: 30),    // 5 tab strip, too short
+                      CGRect(x: 0, y: 271, width: 190, height: 644)]    // 6 sidebar
+        #expect(Panes.pick(frames) == [6, 2, 4])
+        // A page that isn't split stays one area.
+        #expect(Panes.pick(Array(frames[0...1])) == [1])
+    }
+}

@@ -64,6 +64,10 @@ final class Model {
     /// rather than flying there from the bar; pressing swells it briefly.
     var highlight: CGRect? {
         guard let current else { return nil }
+        // A scrollable area can fill the screen: its box sits just inside its edge.
+        if current.target.kind == .scroll {
+            return phase == .targeting || phase == .pressing ? current.rect.insetBy(dx: 3, dy: 3) : nil
+        }
         switch phase {
         case .targeting: return current.rect.insetBy(dx: -6, dy: -5)
         case .pressing: return current.rect.insetBy(dx: -11, dy: -9)
@@ -258,7 +262,7 @@ struct ScreenOverlay: View {
                 if model.phase == .targeting {
                     Chip(model: model, shown: current)
                         .fixedSize()
-                        .position(chipCenter(for: local(box)))
+                        .position(chipCenter(for: local(box), inside: current.target.kind == .scroll))
                         .id(current.id)
                         .transition(.opacity)
                 }
@@ -271,10 +275,12 @@ struct ScreenOverlay: View {
         .animation(.easeOut(duration: 0.1), value: model.current?.id)
     }
 
-    private func chipCenter(for rect: CGRect) -> CGPoint {
+    private func chipCenter(for rect: CGRect, inside: Bool) -> CGPoint {
+        let x = min(max(rect.midX, 260), screen.width - 260)
+        // A scrollable area's label goes inside its bottom edge; it may have no room outside.
+        if inside { return CGPoint(x: x, y: min(rect.maxY, screen.height) - 34) }
         let below = rect.maxY + 26
         let y = below + 20 < screen.height ? below : rect.minY - 26
-        let x = min(max(rect.midX, 260), screen.width - 260)
         return CGPoint(x: x, y: y)
     }
 }
@@ -394,7 +400,8 @@ private struct Chip: View {
                 Image(nsImage: icon).resizable().frame(width: 20, height: 20)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(shown.target.label.isEmpty ? shown.target.role : shown.target.label)
+                Text(shown.target.label.isEmpty ? (shown.target.kind == .scroll ? "Scrollable area" : shown.target.role)
+                                                : shown.target.label)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .frame(maxWidth: 300, alignment: .leading)
@@ -408,7 +415,7 @@ private struct Chip: View {
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            Text(model.focus == nil ? "⇥  ↩  esc" : "⌘⇧ arrows  ↩  esc")
+            Text(shown.target.kind == .scroll ? "⌥← →  ↑ ↓ scroll  esc" : model.focus == nil ? "⇥  ↩  esc" : "⌘⇧ arrows  ↩  esc")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.tertiary)
         }

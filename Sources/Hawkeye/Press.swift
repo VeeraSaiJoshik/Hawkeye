@@ -20,6 +20,8 @@ enum Presser {
             case .control:
                 bringForward(target, raise: true)
                 perform(target)
+            case .scroll:
+                break // scroll areas are scrolled, never clicked
             }
         }
     }

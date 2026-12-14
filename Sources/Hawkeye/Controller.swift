@@ -14,13 +14,23 @@ final class Controller {
     private var navItems: [Target] = []
     private var navLoading = false
     private var reframing: DispatchWorkItem?
+    /// The front window's scrollable areas, fetched on the first ⌥←/→. Kept across scrolls
+    /// (they don't move when their content does); dropped on a press, a search or closing.
+    private var areas: [Target] = []
+    private var areasLoading = false
 
     init() {
         tap.onActivate = { [weak self] in self?.activate() }
         tap.onCommand = { [weak self] command in self?.handle(command) }
+        tap.scrollsArea = { [weak self] in self?.selectedArea != nil }
     }
 
     var isOpen: Bool { model.phase != .hidden && model.phase != .leaving }
+    /// The scrollable area the ring is on, if any: ↑/↓ scroll it.
+    private var selectedArea: Target? {
+        guard model.phase == .targeting, let target = model.current?.target, target.kind == .scroll else { return nil }
+        return target
+    }
     /// Screen Recording is asked for once per launch, not on every double tap.
     private var askedForScreen = false
     /// Set when the double tap asked for Accessibility, so Screen Recording is asked for next.
@@ -98,6 +108,10 @@ final class Controller {
             if !model.targets.isEmpty { model.phase = .targeting }
         case (.typing, .arrow(let direction)), (.targeting, .arrow(let direction)):
             step(direction)
+        case (.typing, .area(let offset)), (.targeting, .area(let offset)):
+            cycleArea(offset)
+        case (.targeting, .scroll(let direction)):
+            scroll(direction)
         case (_, .scrolled):
             scrolled()
         case (.targeting, .next):
@@ -105,7 +119,7 @@ final class Controller {
         case (.targeting, .previous):
             model.move(-1)
         case (.targeting, .submit):
-            pressSelected()
+            if selectedArea != nil { model.shakes += 1 } else { pressSelected() } // areas aren't clicked
         case (.targeting, .backspace), (.targeting, .clear), (.targeting, .type):
             // Back to the query: edit it and search again.
             search.cancel()
@@ -132,6 +146,7 @@ final class Controller {
         guard !query.isEmpty else { return }
         model.clearResults()
         forgetControls()
+        areas = []
         model.message = nil
         model.searching = true
         search.run(query, found: { [weak self] matches in
@@ -156,6 +171,7 @@ final class Controller {
         model.searching = false
         model.phase = .pressing
         forgetControls() // the press may change what is on screen
+        areas = []
         Presser.press(target)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [model] in
             guard model.phase == .pressing else { return }
@@ -175,7 +191,9 @@ final class Controller {
                 model.move(direction == .down || direction == .right ? 1 : -1)
                 return
             }
-            if let navWindow, CFEqual(navWindow, window) { return land(direction, from: from.frame) }
+            // From a scrollable area, start at its edge, so the arrows move to the controls inside it.
+            let start = from.kind == .scroll ? Self.corner(of: from.frame, for: direction) : from.frame
+            if let navWindow, CFEqual(navWindow, window) { return land(direction, from: start) }
             guard !navLoading else { return }
             navLoading = true
             search.controls(in: window) { [weak self] items in
@@ -184,7 +202,7 @@ final class Controller {
                 self.navWindow = window
                 self.navItems = items
                 guard self.model.phase == .targeting, self.model.current?.target.frame == from.frame else { return }
-                self.land(direction, from: from.frame)
+                self.land(direction, from: start)
             }
             return
         }
@@ -197,11 +215,79 @@ final class Controller {
             self.navWindow = window
             self.navItems = items
             let mouse = CGEvent(source: nil)?.location ?? .zero
-            let corner = direction == .up || direction == .left
-                ? CGPoint(x: bounds.maxX, y: bounds.maxY) : CGPoint(x: bounds.minX, y: bounds.minY)
-            let from = start ?? CGRect(origin: bounds.contains(mouse) ? mouse : corner, size: CGSize(width: 1, height: 1))
+            let from = start ?? (bounds.contains(mouse) ? CGRect(origin: mouse, size: CGSize(width: 1, height: 1))
+                                                        : Self.corner(of: bounds, for: direction))
             self.land(direction, from: from)
         }
+    }
+
+    /// A point just inside the corner the arrows move away from.
+    private static func corner(of bounds: CGRect, for direction: Nav.Direction) -> CGRect {
+        let point = direction == .up || direction == .left
+            ? CGPoint(x: bounds.maxX - 1, y: bounds.maxY - 1) : CGPoint(x: bounds.minX, y: bounds.minY)
+        return CGRect(origin: point, size: CGSize(width: 1, height: 1))
+    }
+
+    /// ⌥←/→: put the ring on the front window's previous or next scrollable area. The first
+    /// press picks the area under the pointer (else the first or last one); then it cycles.
+    private func cycleArea(_ offset: Int) {
+        guard model.phase == .typing || model.phase == .targeting else { return }
+        if !areas.isEmpty { return selectArea(offset) }
+        guard !areasLoading else { return }
+        areasLoading = true
+        search.scrollAreas { [weak self] _, found in
+            guard let self else { return }
+            self.areasLoading = false
+            guard self.model.phase == .typing || self.model.phase == .targeting else { return }
+            self.areas = found
+            self.selectArea(offset)
+        }
+    }
+
+    private func selectArea(_ offset: Int) {
+        guard !areas.isEmpty else {
+            model.message = "No scrollable area here"
+            model.shakes += 1
+            return
+        }
+        let index: Int
+        if let current = selectedArea, let i = areas.firstIndex(where: { $0.frame == current.frame }) {
+            index = (i + offset + areas.count) % areas.count
+        } else {
+            let mouse = CGEvent(source: nil)?.location ?? .zero
+            index = areas.firstIndex { $0.frame.contains(mouse) } ?? (offset > 0 ? 0 : areas.count - 1)
+        }
+        var area = areas[index]
+        area.detail = "\(area.appName) · scroll area \(index + 1) of \(areas.count)"
+        model.message = nil
+        model.land(on: area)
+        model.phase = .targeting
+        // Scrolling goes to what is under the pointer, so the trackpad scrolls this area too.
+        point(at: area.frame)
+    }
+
+    private func point(at frame: CGRect) {
+        guard let mouse = CGEvent(source: nil)?.location, !frame.insetBy(dx: 8, dy: 8).contains(mouse) else { return }
+        CGWarpMouseCursorPosition(CGPoint(x: frame.midX, y: frame.midY))
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    /// ↑/↓ on a selected area: a short burst of small scroll steps there, so held keys glide.
+    private func scroll(_ direction: Nav.Direction) {
+        guard let area = selectedArea else { return }
+        point(at: area.frame)
+        let location = CGEvent(source: nil)?.location ?? CGPoint(x: area.frame.midX, y: area.frame.midY)
+        let step: Int32 = direction == .down ? -15 : 15
+        for i in 0..<6 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.012) {
+                guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                          wheel1: step, wheel2: 0, wheel3: 0) else { return }
+                event.location = location
+                event.setIntegerValueField(.eventSourceUserData, value: KeyTap.marker)
+                event.post(tap: .cghidEventTap)
+            }
+        }
+        scrolled()
     }
 
     private func land(_ direction: Nav.Direction, from: CGRect) {
@@ -236,6 +322,7 @@ final class Controller {
 
     func close() {
         guard model.phase != .hidden else { return }
+        areas = []
         tap.capturing = false
         search.cancel()
         model.searching = false

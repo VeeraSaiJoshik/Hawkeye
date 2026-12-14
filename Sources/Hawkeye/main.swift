@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for (i, step) in steps.enumerated() {
                 let direction: Nav.Direction = ["up": .up, "down": .down, "left": .left][step] ?? .right
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.8 + Double(i) * 1.5) {
+                    // `area+` / `area-`: ⌥→ / ⌥←.
+                    if step.hasPrefix("area") { return self.controller.handle(.area(step.hasSuffix("-") ? -1 : 1)) }
                     self.controller.handle(.arrow(direction))
                 }
             }
@@ -168,9 +170,25 @@ func controls() -> Never {
     exit(0)
 }
 
+/// `Hawkeye --areas`: list the scrollable areas ⌥←/→ cycles through in the front window.
+func areas() -> Never {
+    let walker = Walker(query: "", everything: true)
+    guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+          let window = walker.windows().first(where: { $0.pid == pid }) else { print("no window"); exit(1) }
+    let start = Date()
+    let items = walker.scrollAreas(window)
+    print("\(window.appName): \(items.count) scrollable areas in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+    for item in items {
+        print(String(format: "  \"%@\" at (%.0f, %.0f) %.0f×%.0f", String(item.label.prefix(40)),
+                     item.frame.minX, item.frame.minY, item.frame.width, item.frame.height))
+    }
+    exit(0)
+}
+
 let arguments = CommandLine.arguments
 if let i = arguments.firstIndex(of: "--dump"), i + 1 < arguments.count { dump(arguments[i + 1]) }
 if arguments.contains("--controls") { controls() }
+if arguments.contains("--areas") { areas() }
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
