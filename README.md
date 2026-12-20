@@ -3,7 +3,13 @@
 Press any button on screen from the keyboard.
 
 1. **Double tap ⌘** (either side). A glass bubble grows out of the notch (or drops from the
-   menu bar on displays without one).
+   menu bar on displays without one). It searches only **the window you're working in** (the
+   front app's focused window), plus that app's menu bar commands.
+   - **Esc twice** in quick succession widens it to **the whole screen**, searching the same
+     query again. A single Esc still closes Hawkeye.
+   - **Hold ⌘** for about a second, alone, and let go: Hawkeye opens on the whole screen
+     straight away (or widens, if it's already open).
+   - With no focused window (the desktop, say), the double tap searches the whole screen.
 2. **Type a word** and press **Return**, e.g. `save`.
 3. The bar stays under the notch, and a separate glass box pops up right on the best match:
    what Return will press. **Tab** / **Shift-Tab** step through the matches.
@@ -33,6 +39,7 @@ Press any button on screen from the keyboard.
       path and shortcut, e.g. `Menu: File   ⌘T`).
 
    Within each group: front window first, then better matches (whole word, word start, inside).
+   In window scope OCR reads only that window, which also makes it sharper.
 4. **Return** presses the selected match, and the bubble flies back to the notch for the next
    command. Hawkeye stays open, chaining commands, until **Esc** (or another double tap of ⌘).
    A mouse click or a ⌘ shortcut also closes it. **Delete** or typing goes back to the query.
@@ -74,6 +81,7 @@ Developer tools:
 ```sh
 swift test                                  # double-tap detector, matching, OCR words, shortcuts
 .build/debug/Hawkeye --dump save            # print matches from windows, menus and OCR, no UI
+.build/debug/Hawkeye --dump save --window   # ...only in the front window, as the ⌘ double tap does
 .build/debug/Hawkeye --controls             # list what ⌘⇧ arrows can reach in the front window
 .build/debug/Hawkeye --nav-demo down,right  # open and move with ⌘⇧ arrows, without the keyboard
 .build/debug/Hawkeye --areas                # list the scrollable areas ⌥←/→ cycles through
@@ -86,7 +94,9 @@ swift test                                  # double-tap detector, matching, OCR
 
 - **Activation** (`DoubleTap.swift`, `KeyTap.swift`): an event tap watches modifier changes.
   Two bare ⌘ presses, each under 0.35 s and starting within 0.4 s of the last release, open
-  Hawkeye. A press used in a shortcut (⌘C), combined with ⇧ ⌃ ⌥, or separated by typing or a
+  Hawkeye on the focused window. One bare press held 0.6–3 s opens it on the whole screen; it
+  fires on release, so holding ⌘ before a shortcut or ⌘Tab never opens it. After Esc closes a
+  window search, the tap takes a second Esc for 0.35 s (the app never sees it) to widen. A press used in a shortcut (⌘C), combined with ⇧ ⌃ ⌥, or separated by typing or a
   click doesn't count. ⌘ events always pass through, so apps see nothing unusual.
 - **Capture**: while Hawkeye is open, the tap takes every key and builds the query itself.
   The overlay never takes focus, so the app you were using stays frontmost.

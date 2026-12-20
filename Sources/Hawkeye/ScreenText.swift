@@ -6,7 +6,8 @@ import Vision
 /// recognition (Vision). This catches text the Accessibility tree doesn't expose: canvases,
 /// images, terminals, and web pages that don't label their controls.
 enum ScreenText {
-    static func find(_ query: String, windows: [Walker.Window]) async -> [Target] {
+    /// With a region (global, top-left origin), only that part of the screen is read.
+    static func find(_ query: String, windows: [Walker.Window], region: CGRect? = nil) async -> [Target] {
         guard CGPreflightScreenCaptureAccess(),
               let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         else { return [] }
@@ -14,7 +15,10 @@ enum ScreenText {
         let mine = content.applications.filter { $0.processID == getpid() }
         return await withTaskGroup(of: [Target].self) { group in
             for display in content.displays {
-                group.addTask { await scan(display, excluding: mine, query: query, windows: windows) }
+                let bounds = CGDisplayBounds(display.displayID)
+                let area = region.map { $0.intersection(bounds) } ?? bounds
+                guard !area.isNull, area.width >= 8, area.height >= 8 else { continue }
+                group.addTask { await scan(display, area: area, excluding: mine, query: query, windows: windows) }
             }
             var all: [Target] = []
             for await hits in group { all += hits }
@@ -22,13 +26,16 @@ enum ScreenText {
         }
     }
 
-    private static func scan(_ display: SCDisplay, excluding mine: [SCRunningApplication], query: String,
-                             windows: [Walker.Window]) async -> [Target] {
+    /// Reads `bounds`, a part of the display in global coordinates (top-left origin).
+    private static func scan(_ display: SCDisplay, area bounds: CGRect, excluding mine: [SCRunningApplication],
+                             query: String, windows: [Walker.Window]) async -> [Target] {
         let filter = SCContentFilter(display: display, excludingApplications: mine, exceptingWindows: [])
         let config = SCStreamConfiguration()
         let scale = CGFloat(filter.pointPixelScale)
-        config.width = Int(CGFloat(display.width) * scale)
-        config.height = Int(CGFloat(display.height) * scale)
+        let origin = CGDisplayBounds(display.displayID).origin
+        config.sourceRect = bounds.offsetBy(dx: -origin.x, dy: -origin.y)
+        config.width = Int(bounds.width * scale)
+        config.height = Int(bounds.height * scale)
         config.showsCursor = false
         guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         else { return [] }
@@ -38,7 +45,6 @@ enum ScreenText {
         request.usesLanguageCorrection = false
         guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return [] }
 
-        let bounds = CGDisplayBounds(display.displayID) // global, top-left origin
         let front = NSWorkspace.shared.frontmostApplication
         var found: [Target] = []
         for observation in request.results ?? [] {

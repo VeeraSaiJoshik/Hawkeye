@@ -13,12 +13,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = NSImage(systemSymbolName: "scope", accessibilityDescription: "Hawkeye")
-        statusItem.button?.toolTip = "Hawkeye: double tap ⌘"
+        statusItem.button?.toolTip = "Hawkeye: double tap ⌘ for this window, hold ⌘ for the whole screen"
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(withTitle: "Open Hawkeye", action: #selector(openHawkeye), keyEquivalent: "").target = self
-        let hint = menu.addItem(withTitle: "Or double tap ⌘", action: nil, keyEquivalent: "")
+        let hint = menu.addItem(withTitle: "Or double tap ⌘ (this window)", action: nil, keyEquivalent: "")
         hint.isEnabled = false
+        let wide = menu.addItem(withTitle: "Hold ⌘, or esc esc: whole screen", action: nil, keyEquivalent: "")
+        wide.isEnabled = false
         menu.addItem(.separator())
         access = menu.addItem(withTitle: "", action: #selector(requestAccess), keyEquivalent: "")
         access.target = self
@@ -101,20 +103,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Without the tap, Esc and clicks would never reach Hawkeye and the overlay would stick.
         guard controller.tap.running else { return requestAccess() }
         // Let the menu close first so the frontmost app is the one you were using.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.controller.open() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.controller.open(.screen) }
     }
 
     @objc func requestAccess() { Permissions.requestAccessibility() }
 }
 
-/// `Hawkeye --dump <word>`: print the ranked matches and exit, without any UI.
+/// `Hawkeye --dump <word> [--window]`: print the ranked matches and exit, without any UI.
+/// `--window` searches only the front app's focused window, as the ⌘ double tap does.
 func dump(_ query: String) -> Never {
     guard AXIsProcessTrusted() else {
         print("Not trusted for Accessibility. Grant access to the app running this command.")
         exit(1)
     }
     let walker = Walker(query: query, budget: 6)
-    let windows = walker.windows()
+    let windows = walker.windows(CommandLine.arguments.contains("--window") ? .window : .screen)
+    let only = CommandLine.arguments.contains("--window") && windows.count == 1 ? windows.first : nil
     print("\(windows.count) windows, front to back")
     var index = 0
     func show(_ match: Target) {
@@ -133,14 +137,16 @@ func dump(_ query: String) -> Never {
         let start = Date()
         let matches = walker.scan(window)
         let ms = Int(Date().timeIntervalSince(start) * 1000)
-        print("· \(window.appName) rank \(window.rank) — \(matches.count) matches in \(ms) ms")
+        let f = window.frame
+        print(String(format: "· %@ rank %d at (%.0f, %.0f) %.0f×%.0f — %d matches in %d ms", window.appName,
+                     window.rank, f.minX, f.minY, f.width, f.height, matches.count, ms))
         matches.forEach(show)
     }
     let start = Date()
     let done = DispatchSemaphore(value: 0)
     var text: [Target] = []
     Task.detached {
-        text = await ScreenText.find(query, windows: windows)
+        text = await ScreenText.find(query, windows: windows, region: only?.frame)
         done.signal()
     }
     done.wait()

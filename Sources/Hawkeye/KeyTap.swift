@@ -6,8 +6,10 @@ enum KeyCommand: Equatable {
     /// the highlights (a scroll gesture or a plain arrow key, both of which reach the app).
     /// `area`: ⌥←/→, the previous or next scrollable area. `scroll`: ↑/↓ while an area is
     /// selected, which scroll it instead of reaching the app.
+    /// `escape`: Esc, which closes Hawkeye but may be followed by a second Esc. `widen`: that
+    /// second Esc, or a long hold of ⌘ while Hawkeye is open: search the whole screen.
     case type(String), backspace, clear, next, previous, submit, cancel, arrow(Nav.Direction), scrolled
-    case area(Int), scroll(Nav.Direction)
+    case area(Int), scroll(Nav.Direction), escape, widen
 }
 
 private func tapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType,
@@ -24,7 +26,7 @@ final class KeyTap {
     /// Marks events Hawkeye posts itself, so the tap lets them through untouched.
     static let marker: Int64 = 0x4841_574B
 
-    var onActivate: () -> Void = {}
+    var onActivate: (Search.Scope) -> Void = { _ in }
     var onCommand: (KeyCommand) -> Void = { _ in }
     /// True while a scrollable area is selected, so ↑/↓ scroll it.
     var scrollsArea: () -> Bool = { false }
@@ -39,6 +41,14 @@ final class KeyTap {
     private var lastFlags: (command: Bool, others: Bool) = (false, false)
     /// Keys whose keyDown was dropped: their keyUp is dropped too.
     private var eaten: Set<Int> = []
+    /// Until this time, after Esc closed Hawkeye, a second Esc is taken (it widens the search)
+    /// instead of reaching the app, where it could dismiss a dialog or leave full screen.
+    private var escapeUntil: TimeInterval = 0
+
+    /// Take a second Esc for the next moment.
+    func awaitSecondEscape(for interval: TimeInterval = 0.35) {
+        escapeUntil = ProcessInfo.processInfo.systemUptime + interval
+    }
 
     func start() -> Bool {
         if running { return true }
@@ -74,7 +84,11 @@ final class KeyTap {
         lastFlags = now
         let input = DoubleTap.Input.modifiers(command: now.command, others: now.others,
                                               time: ProcessInfo.processInfo.systemUptime)
-        if doubleTap.handle(input) { onActivate() }
+        switch doubleTap.handle(input) {
+        case .doubleTap: onActivate(.window)
+        case .longHold: onActivate(.screen)
+        case nil: break
+        }
     }
 
     fileprivate func receive(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -90,9 +104,10 @@ final class KeyTap {
             let input = DoubleTap.Input.modifiers(command: flags.contains(.maskCommand),
                                                   others: !flags.intersection([.maskShift, .maskControl, .maskAlternate]).isEmpty,
                                                   time: ProcessInfo.processInfo.systemUptime)
-            if doubleTap.handle(input) {
-                // Double tap again to close.
-                if capturing { onCommand(.cancel) } else { onActivate() }
+            switch doubleTap.handle(input) {
+            case .doubleTap: if capturing { onCommand(.cancel) } else { onActivate(.window) } // again to close
+            case .longHold: if capturing { onCommand(.widen) } else { onActivate(.screen) }
+            case nil: break
             }
             return pass // ⌘ alone does nothing in apps, so it always goes through
         case .leftMouseDown, .rightMouseDown:
@@ -100,6 +115,7 @@ final class KeyTap {
             if capturing { onCommand(.cancel) }
             return pass
         case .scrollWheel:
+            if event.flags.contains(.maskCommand) { _ = doubleTap.handle(.other) } // ⌘-scroll zooms
             if capturing { onCommand(.scrolled) }
             return pass
         default:
@@ -109,6 +125,15 @@ final class KeyTap {
         let down = type == .keyDown
         if down { _ = doubleTap.handle(.other) }
         if !down && eaten.remove(code) != nil { return nil }
+        if down && !capturing && escapeUntil > 0 {
+            let second = code == 53 && ProcessInfo.processInfo.systemUptime < escapeUntil
+            escapeUntil = 0
+            if second {
+                eaten.insert(code)
+                onCommand(.widen)
+                return nil
+            }
+        }
         return capturing ? capture(code, down: down, event: event) : pass
     }
 
@@ -144,7 +169,7 @@ final class KeyTap {
         }
         eaten.insert(code)
         switch code {
-        case 53: onCommand(.cancel)                          // esc
+        case 53: onCommand(.escape)                          // esc
         case 36, 76: onCommand(.submit)                      // return, enter
         case 48: onCommand(shift ? .previous : .next)        // tab
         case 51: onCommand(option ? .clear : .backspace)     // delete

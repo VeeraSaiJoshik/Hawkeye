@@ -1,8 +1,9 @@
 import Foundation
 
-/// Recognizes a double tap of ⌘ (either side): two short, bare presses in quick succession.
-/// A press that is part of a shortcut (⌘C), held too long, or combined with ⇧ ⌃ ⌥ doesn't count,
-/// and typing or clicking between the taps starts over.
+/// Recognizes the two ⌘ gestures (either side): a double tap, two short bare presses in quick
+/// succession, and a long hold, one bare press held for a while and then released. A press that
+/// is part of a shortcut (⌘C), combined with ⇧ ⌃ ⌥, or interrupted by typing or a click doesn't
+/// count. The long hold fires on release, so holding ⌘ before a shortcut or ⌘Tab never opens it.
 struct DoubleTap {
     enum Input {
         /// Modifier state after a flagsChanged event.
@@ -11,45 +12,60 @@ struct DoubleTap {
         case other
     }
 
+    enum Gesture: Equatable { case doubleTap, longHold }
+
     var maxHold: TimeInterval = 0.35
     var maxGap: TimeInterval = 0.4
+    /// A long hold lasts at least this long, and at most `maxLongHold` (held longer, it was
+    /// more likely forgotten than meant).
+    var minLongHold: TimeInterval = 0.6
+    var maxLongHold: TimeInterval = 3
 
     private var pressedAt: TimeInterval?
     private var clean = false
     private var lastTap: TimeInterval?
 
-    /// True when this input completes a double tap.
-    mutating func handle(_ input: Input) -> Bool {
+    /// The gesture this input completes, if any.
+    mutating func handle(_ input: Input) -> Gesture? {
         switch input {
         case .other:
             clean = false
             lastTap = nil
-            return false
+            return nil
         case let .modifiers(command, others, time):
             if others {
                 clean = false
                 lastTap = nil
-                return false
+                return nil
             }
             if command {
                 if pressedAt == nil {
                     pressedAt = time
                     clean = true
                 }
-                return false
+                return nil
             }
-            guard let start = pressedAt else { return false }
+            guard let start = pressedAt else { return nil }
             pressedAt = nil
-            guard clean, time - start <= maxHold else {
+            let held = time - start
+            guard clean else {
                 lastTap = nil
-                return false
+                return nil
+            }
+            if held >= minLongHold {
+                lastTap = nil
+                return held <= maxLongHold ? .longHold : nil
+            }
+            guard held <= maxHold else {
+                lastTap = nil
+                return nil
             }
             if let last = lastTap, start - last <= maxGap {
                 lastTap = nil
-                return true
+                return .doubleTap
             }
             lastTap = time
-            return false
+            return nil
         }
     }
 }

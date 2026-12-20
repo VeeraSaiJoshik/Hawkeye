@@ -6,10 +6,10 @@ private func cmd(_ down: Bool, at time: Double, others: Bool = false) -> DoubleT
     .modifiers(command: down, others: others, time: time)
 }
 
-/// Feeds inputs and reports which ones completed a double tap.
-private func run(_ inputs: [DoubleTap.Input]) -> [Int] {
+/// Feeds inputs and reports which ones completed the gesture (a double tap by default).
+private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .doubleTap) -> [Int] {
     var detector = DoubleTap()
-    return inputs.indices.filter { detector.handle(inputs[$0]) }
+    return inputs.indices.filter { detector.handle(inputs[$0]) == gesture }
 }
 
 @Suite struct DoubleTapTests {
@@ -34,6 +34,18 @@ private func run(_ inputs: [DoubleTap.Input]) -> [Int] {
     @Test func aThirdTapStartsOver() {
         let taps = (0..<6).map { cmd($0 % 2 == 0, at: Double($0) * 0.08) }
         #expect(run(taps) == [3]) // tap 3 starts a new pair, not a second activation
+    }
+
+    @Test func aLongBareHoldFiresOnRelease() {
+        #expect(run([cmd(true, at: 0), cmd(false, at: 0.8)], .longHold) == [1])
+        #expect(run([cmd(true, at: 0), cmd(false, at: 0.8)]).isEmpty) // not a double tap
+        // Too short, too long, or used for a shortcut (⌘Tab, ⌘C) or with ⇧: nothing.
+        #expect(run([cmd(true, at: 0), cmd(false, at: 0.45)], .longHold).isEmpty)
+        #expect(run([cmd(true, at: 0), cmd(false, at: 5)], .longHold).isEmpty)
+        #expect(run([cmd(true, at: 0), .other, cmd(false, at: 0.9)], .longHold).isEmpty)
+        #expect(run([cmd(true, at: 0), cmd(true, at: 0.3, others: true), cmd(false, at: 0.9)], .longHold).isEmpty)
+        // A tap followed by a long hold is a long hold, not a double tap.
+        #expect(run([cmd(true, at: 0), cmd(false, at: 0.08), cmd(true, at: 0.2), cmd(false, at: 1)], .longHold) == [3])
     }
 }
 

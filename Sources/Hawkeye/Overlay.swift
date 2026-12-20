@@ -25,7 +25,11 @@ final class Model {
     enum Phase { case hidden, emerging, typing, targeting, pressing, leaving }
 
     var phase: Phase = .hidden
+    /// What the search covers: the window being worked in, or the whole screen.
+    var scope: Search.Scope = .window { didSet { layoutBar() } }
     var query = "" { didSet { layoutBar() } }
+    /// What the empty bar says.
+    var placeholder: String { scope == .window ? "Find in this window" : "Find anywhere on screen" }
     /// Shown instead of the query when Hawkeye can't run yet (a permission is missing).
     var notice: String? { didSet { layoutBar() } }
     var searching = false
@@ -196,7 +200,7 @@ final class Model {
 
     private func layoutBar() {
         let font = NSFont.systemFont(ofSize: 17, weight: .medium)
-        let text = (notice ?? (query.isEmpty ? "Type to find a button" : query)) as NSString
+        let text = (notice ?? (query.isEmpty ? placeholder : query)) as NSString
         let width = min(max(text.size(withAttributes: [.font: font]).width + 120, 340), 680)
         let height: CGFloat = 50
         bar = CGRect(x: home.midX - width / 2, y: home.minY - 10 - height, width: width, height: height)
@@ -344,11 +348,13 @@ private struct Prompt: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "scope")
+            // A window for the window scope, the scope icon for the whole screen.
+            Image(systemName: model.scope == .window ? "macwindow" : "scope")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.cyan)
+                .contentTransition(.symbolEffect(.replace))
             HStack(spacing: 1) {
-                Text(model.notice ?? (model.query.isEmpty ? "Type to find a button" : model.query))
+                Text(model.notice ?? (model.query.isEmpty ? model.placeholder : model.query))
                     .foregroundStyle(model.query.isEmpty && model.notice == nil ? .secondary : .primary)
                     .lineLimit(1)
                 if model.notice == nil && model.phase == .typing {

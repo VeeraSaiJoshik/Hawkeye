@@ -3,6 +3,8 @@ import ApplicationServices
 
 /// Hawkeye mode: double tap ⌘ → type a word → Return → Tab through matches (or arrow to any
 /// nearby control) → Return presses, then the bubble returns for the next command until Esc.
+/// The double tap searches the window being worked in; a long hold of ⌘, or Esc twice, the
+/// whole screen.
 final class Controller {
     let tap = KeyTap()
     let model = Model()
@@ -20,7 +22,7 @@ final class Controller {
     private var areasLoading = false
 
     init() {
-        tap.onActivate = { [weak self] in self?.activate() }
+        tap.onActivate = { [weak self] scope in self?.activate(scope) }
         tap.onCommand = { [weak self] command in self?.handle(command) }
         tap.scrollsArea = { [weak self] in self?.selectedArea != nil }
     }
@@ -36,16 +38,19 @@ final class Controller {
     /// Set when the double tap asked for Accessibility, so Screen Recording is asked for next.
     private(set) var settingUp = false
 
-    /// The ⌘ double tap. Missing permissions are asked for first: Accessibility (without it
-    /// nothing works), then Screen Recording (without it there is no OCR).
-    func activate() {
+    /// The query that was open when Esc closed Hawkeye, for a second Esc to search again with.
+    private var closedQuery = ""
+
+    /// The ⌘ double tap (`.window`) or long hold (`.screen`). Missing permissions are asked for
+    /// first: Accessibility (without it nothing works), then Screen Recording (no OCR without it).
+    func activate(_ scope: Search.Scope) {
         guard Permissions.accessibility, tap.running else {
             settingUp = true
             notice("Turn on Hawkeye in Accessibility")
             Permissions.requestAccessibility()
             return
         }
-        open()
+        open(scope)
         askForScreenRecording()
     }
 
@@ -79,11 +84,12 @@ final class Controller {
         }
     }
 
-    func open() {
+    func open(_ scope: Search.Scope = .window) {
         guard !isOpen else { return }
         closing?.cancel()
         tap.capturing = true
         model.begin(on: NSScreen.main ?? NSScreen.screens[0])
+        model.scope = scope
         overlay.show(model)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [model] in
             if model.phase == .emerging { model.phase = .typing }
@@ -134,11 +140,41 @@ final class Controller {
             model.reset()
             model.phase = .typing
             model.query = text
+        case (_, .escape):
+            // In a window, a second Esc right away searches the whole screen instead.
+            let scope = model.scope
+            closedQuery = model.query
+            close()
+            if scope == .window { tap.awaitSecondEscape() }
+        case (_, .widen):
+            widen()
         case (_, .cancel):
             close()
         default:
             break
         }
+    }
+
+    /// Search the whole screen: Esc twice, or a long hold of ⌘ while Hawkeye is open. The query
+    /// is kept and searched again; after Esc, Hawkeye opens again with it.
+    private func widen() {
+        let query = isOpen ? model.query : closedQuery
+        if isOpen {
+            guard model.scope == .window else { return }
+            search.cancel()
+            model.searching = false
+            model.clearResults()
+            forgetControls()
+            areas = []
+            model.phase = .typing
+        } else {
+            guard Permissions.accessibility, tap.running else { return }
+            open(.screen)
+        }
+        model.scope = .screen
+        model.message = nil
+        model.query = query
+        if !query.trimmingCharacters(in: .whitespaces).isEmpty { submit() }
     }
 
     func submit() {
@@ -149,7 +185,7 @@ final class Controller {
         areas = []
         model.message = nil
         model.searching = true
-        search.run(query, found: { [weak self] matches in
+        search.run(query, scope: model.scope, found: { [weak self] matches in
             guard let self, self.model.searching else { return }
             self.model.add(matches)
             if self.model.phase == .typing { self.model.phase = .targeting }
@@ -157,7 +193,11 @@ final class Controller {
             guard let self, self.model.searching else { return }
             self.model.searching = false
             if self.model.targets.isEmpty {
-                self.model.message = Permissions.screenRecording ? "No match on screen" : "No match · OCR needs Screen Recording"
+                if !Permissions.screenRecording {
+                    self.model.message = "No match · OCR needs Screen Recording"
+                } else {
+                    self.model.message = self.model.scope == .window ? "Not in this window · esc esc for all" : "No match on screen"
+                }
                 self.model.shakes += 1
             }
         })

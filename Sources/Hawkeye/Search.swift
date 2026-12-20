@@ -221,6 +221,8 @@ final class Walker {
         let frame: CGRect
         let rank: Int
         let cgIndex: Int
+        /// The frontmost app's focused window: the one being worked in.
+        var focused = false
     }
 
     private struct Ancestor {
@@ -257,8 +259,16 @@ final class Walker {
         }
     }
 
-    /// On-screen windows of the current Space, frontmost app first, then by z-order.
-    func windows() -> [Window] {
+    /// On-screen windows of the current Space, frontmost app first, then by z-order. With the
+    /// window scope, only the front app's focused window, unless it has none (the desktop, say):
+    /// then every window.
+    func windows(_ scope: Search.Scope = .screen) -> [Window] {
+        let all = allWindows()
+        guard scope == .window, let first = all.first, first.focused else { return all }
+        return [first]
+    }
+
+    private func allWindows() -> [Window] {
         let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         let mine = getpid()
@@ -299,12 +309,11 @@ final class Walker {
                 // A window buried under others shows nothing to press.
                 guard showsAnything(frame, cgIndex: match.index) else { continue }
                 var rank = match.index
-                if pid == front {
-                    rank -= 100_000
-                    if let focused, CFEqual(focused, window) { rank -= 100_000 }
-                }
+                let isFocused = pid == front && focused.map { CFEqual($0, window) } == true
+                if pid == front { rank -= 100_000 }
+                if isFocused { rank -= 100_000 }
                 result.append(Window(element: window, pid: pid, appName: name, frame: frame,
-                                     rank: rank, cgIndex: match.index))
+                                     rank: rank, cgIndex: match.index, focused: isFocused))
             }
         }
         return result.sorted { $0.rank < $1.rank }
@@ -603,10 +612,14 @@ final class Walker {
 /// Runs a search off the main thread. Each window's matches, the frontmost app's menu
 /// commands and the OCR hits are delivered as they are ready; the model orders them.
 final class Search {
+    /// What a search covers: the window being worked in (the ⌘ double tap), or every visible
+    /// window (a long hold of ⌘, or Esc twice).
+    enum Scope { case window, screen }
+
     private let queue = DispatchQueue(label: "Hawkeye.search", qos: .userInitiated)
     private var generation = 0
 
-    func run(_ query: String, found: @escaping ([Target]) -> Void, done: @escaping () -> Void) {
+    func run(_ query: String, scope: Scope, found: @escaping ([Target]) -> Void, done: @escaping () -> Void) {
         generation += 1
         let token = generation
         queue.async { [weak self] in
@@ -615,12 +628,22 @@ final class Search {
                 DispatchQueue.main.async { if self?.generation == token { found(matches) } }
             }
             let walker = Walker(query: query)
-            let windows = walker.windows()
+            let windows = walker.windows(scope)
+            // In a window, only what shows of that window counts, so the read is cropped to it
+            // and text covered by another window is dropped.
+            let only = scope == .window && windows.count == 1 ? windows.first : nil
             // OCR runs alongside the Accessibility walk and finds text it can't see.
             let ocr = DispatchGroup()
             ocr.enter()
             Task.detached {
-                deliver(await ScreenText.find(query, windows: windows))
+                var hits = await ScreenText.find(query, windows: windows, region: only?.frame)
+                if let only {
+                    hits.removeAll { hit in
+                        !(hit.window.map { CFEqual($0, only.element) } ?? false)
+                            || !walker.visible(CGPoint(x: hit.frame.midX, y: hit.frame.midY), cgIndex: only.cgIndex)
+                    }
+                }
+                deliver(hits)
                 ocr.leave()
             }
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
