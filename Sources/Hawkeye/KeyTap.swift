@@ -47,6 +47,8 @@ final class KeyTap {
     var onSwitch: (SwitchKey) -> Void = { _ in }
     /// True while Hawkeye's switcher stands in for macOS's ⌘Tab.
     var takesCommandTab = false
+    /// Counts key presses and clicks, so slow work can tell whether the user moved on meanwhile.
+    private(set) var inputs = 0
     var running: Bool { tap != nil }
 
     private var tap: CFMachPort?
@@ -127,6 +129,7 @@ final class KeyTap {
             }
             return pass // ⌘ alone does nothing in apps, so it always goes through
         case .leftMouseDown, .rightMouseDown:
+            inputs += 1
             _ = doubleTap.handle(.other)
             if switching != .off { onSwitch(.cancel) }
             if capturing { onCommand(.cancel) }
@@ -140,7 +143,10 @@ final class KeyTap {
         }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         let down = type == .keyDown
-        if down { _ = doubleTap.handle(.other) }
+        if down {
+            inputs += 1
+            _ = doubleTap.handle(.other)
+        }
         if !down && eaten.remove(code) != nil { return nil }
         if down, let taken = switchKey(code, event) { return taken ? nil : pass }
         if down && !capturing && escapeUntil > 0 {

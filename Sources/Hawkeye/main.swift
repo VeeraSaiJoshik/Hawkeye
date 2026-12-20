@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let controller = Controller()
@@ -15,6 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var access: NSMenuItem!
     var screen: NSMenuItem!
     var poll: Timer?
+    /// Watches for secure input (password fields, Terminal's Secure Keyboard Entry), which hides
+    /// keys from the tap: macOS's ⌘Tab gets the key back meanwhile, so ⌘Tab always works.
+    var secureWatch: Timer?
+    var secureInput = false
     var demo: String?
     var navDemo: [String]?
 
@@ -108,10 +113,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// macOS's ⌘Tab goes off only once the tap that replaces it runs, so it never goes missing.
     private func applyCommandTab() {
-        let on = wantsCommandTab && controller.tap.running
+        let on = wantsCommandTab && controller.tap.running && !secureInput
         _ = switcher
         controller.tap.takesCommandTab = on
         if on { SystemSwitcher.replace() } else { SystemSwitcher.restore() }
+        guard secureWatch == nil, controller.tap.running else { return }
+        secureWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let secure = IsSecureEventInputEnabled()
+            guard secure != self.secureInput else { return }
+            self.secureInput = secure
+            if secure { self.switcher.hide() }
+            self.applyCommandTab()
+        }
     }
 
     @objc func toggleCommandTab() {
@@ -241,6 +255,9 @@ func areas() -> Never {
 }
 
 let arguments = CommandLine.arguments
+if let i = arguments.firstIndex(of: "--watch-cmd-tab"), i + 1 < arguments.count, let pid = pid_t(arguments[i + 1]) {
+    SystemSwitcher.watch(pid)
+}
 if arguments.contains("--restore-cmd-tab") {
     // Turn macOS's ⌘Tab back on, should a crash have left it off.
     SystemSwitcher.restore()

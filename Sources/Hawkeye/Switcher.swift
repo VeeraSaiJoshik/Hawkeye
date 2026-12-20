@@ -12,8 +12,9 @@ private func CGSSetSymbolicHotKeyEnabled(_ hotKey: Int32, _ enabled: Bool) -> In
 private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> Int32
 
 /// macOS's own app switcher. While Hawkeye's replaces it, the system one is off; it is turned
-/// back on whenever Hawkeye quits, is killed (build.sh does), or crashes. The setting lasts only
-/// until logout, and `Hawkeye --restore-cmd-tab` turns it back on by hand.
+/// back on whenever Hawkeye quits, is killed (build.sh does), or crashes. A force quit can't be
+/// caught, so a small watcher process (`Hawkeye --watch-cmd-tab <pid>`) turns it back on when
+/// Hawkeye exits in any way. `Hawkeye --restore-cmd-tab` also turns it back on by hand.
 enum SystemSwitcher {
     /// Symbolic hot keys 1 and 2: ⌘Tab and ⌘⇧Tab.
     private static let hotKeys: [Int32] = [1, 2]
@@ -22,6 +23,7 @@ enum SystemSwitcher {
 
     static func replace() {
         installRestoreOnExit()
+        startWatcher()
         for key in hotKeys { _ = CGSSetSymbolicHotKeyEnabled(key, false) }
         replaced = true
     }
@@ -29,6 +31,30 @@ enum SystemSwitcher {
     static func restore() {
         for key in hotKeys { _ = CGSSetSymbolicHotKeyEnabled(key, true) }
         replaced = false
+    }
+
+    private static var watcher: Process?
+
+    /// A copy of Hawkeye's executable that waits for this process to exit, then restores ⌘Tab.
+    private static func startWatcher() {
+        guard watcher?.isRunning != true, let executable = Bundle.main.executableURL else { return }
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["--watch-cmd-tab", String(getpid())]
+        try? process.run()
+        watcher = process
+    }
+
+    /// The watcher itself: restore ⌘Tab once `pid` has exited, then exit.
+    static func watch(_ pid: pid_t) -> Never {
+        if kill(pid, 0) != 0 { restore(); exit(0) }
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        source.setEventHandler {
+            restore()
+            exit(0)
+        }
+        source.resume()
+        withExtendedLifetime(source) { dispatchMain() }
     }
 
     private static func installRestoreOnExit() {
@@ -205,7 +231,7 @@ final class Switcher: @unchecked Sendable {
         let app = apps[model.selected]
         hide()
         activate(app)
-        offerWindows(of: app)
+        offerWindows(of: app, unlessInputSince: tap.inputs)
     }
 
     private func activate(_ app: NSRunningApplication) {
@@ -223,14 +249,17 @@ final class Switcher: @unchecked Sendable {
     // MARK: Windows
 
     /// After switching: if the app has several windows, show them to pick from. A lone
-    /// minimized window is brought back instead, since there is nothing else to show.
-    func offerWindows(of app: NSRunningApplication) {
+    /// minimized window is brought back instead, since there is nothing else to show. If a key
+    /// or click came after `inputs` while the windows were looked up, the grid isn't shown: it
+    /// would take a Return or an arrow already meant for the app.
+    func offerWindows(of app: NSRunningApplication, unlessInputSince inputs: Int? = nil) {
         let token = generation
         let pid = app.processIdentifier
         queue.async { [weak self] in
             let found = Self.windows(of: pid)
             DispatchQueue.main.async {
                 guard let self, self.generation == token, self.tap.switching == .off else { return }
+                if let inputs, self.tap.inputs != inputs { return }
                 if found.count == 1, found[0].minimized {
                     return self.raise(found[0].element, minimized: true, pid: pid)
                 }

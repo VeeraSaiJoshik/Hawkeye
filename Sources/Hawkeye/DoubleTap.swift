@@ -18,7 +18,7 @@ struct DoubleTap {
     var maxGap: TimeInterval = 0.4
     /// A long hold lasts at least this long, and at most `maxLongHold` (held longer, it was
     /// more likely forgotten than meant).
-    var minLongHold: TimeInterval = 0.6
+    var minLongHold: TimeInterval = 1
     var maxLongHold: TimeInterval = 3
 
     private var pressedAt: TimeInterval?

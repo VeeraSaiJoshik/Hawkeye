@@ -37,15 +37,16 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
     }
 
     @Test func aLongBareHoldFiresOnRelease() {
-        #expect(run([cmd(true, at: 0), cmd(false, at: 0.8)], .longHold) == [1])
-        #expect(run([cmd(true, at: 0), cmd(false, at: 0.8)]).isEmpty) // not a double tap
-        // Too short, too long, or used for a shortcut (⌘Tab, ⌘C) or with ⇧: nothing.
-        #expect(run([cmd(true, at: 0), cmd(false, at: 0.45)], .longHold).isEmpty)
+        #expect(run([cmd(true, at: 0), cmd(false, at: 1.2)], .longHold) == [1])
+        #expect(run([cmd(true, at: 0), cmd(false, at: 1.2)]).isEmpty) // not a double tap
+        // Too short (⌘ held over a link, then let go), too long, used for a shortcut (⌘Tab, ⌘C)
+        // or with ⇧: nothing.
+        #expect(run([cmd(true, at: 0), cmd(false, at: 0.7)], .longHold).isEmpty)
         #expect(run([cmd(true, at: 0), cmd(false, at: 5)], .longHold).isEmpty)
-        #expect(run([cmd(true, at: 0), .other, cmd(false, at: 0.9)], .longHold).isEmpty)
-        #expect(run([cmd(true, at: 0), cmd(true, at: 0.3, others: true), cmd(false, at: 0.9)], .longHold).isEmpty)
+        #expect(run([cmd(true, at: 0), .other, cmd(false, at: 1.2)], .longHold).isEmpty)
+        #expect(run([cmd(true, at: 0), cmd(true, at: 0.3, others: true), cmd(false, at: 1.2)], .longHold).isEmpty)
         // A tap followed by a long hold is a long hold, not a double tap.
-        #expect(run([cmd(true, at: 0), cmd(false, at: 0.08), cmd(true, at: 0.2), cmd(false, at: 1)], .longHold) == [3])
+        #expect(run([cmd(true, at: 0), cmd(false, at: 0.08), cmd(true, at: 0.2), cmd(false, at: 1.4)], .longHold) == [3])
     }
 }
 

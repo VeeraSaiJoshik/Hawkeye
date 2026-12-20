@@ -7,7 +7,7 @@ Press any button on screen from the keyboard.
    front app's focused window), plus that app's menu bar commands.
    - **Esc twice** in quick succession widens it to **the whole screen**, searching the same
      query again. A single Esc still closes Hawkeye.
-   - **Hold ⌘** for about a second, alone, and let go: Hawkeye opens on the whole screen
+   - **Hold ⌘** for a second or more, alone, and let go: Hawkeye opens on the whole screen
      straight away (or widens, if it's already open).
    - With no focused window (the desktop, say), the double tap searches the whole screen.
 2. **Type a word** and press **Return**, e.g. `save`.
@@ -58,7 +58,10 @@ Hawkeye replaces macOS's app switcher.
 - **Replace ⌘Tab** in the menu bar icon turns this off and gives you macOS's switcher back.
 
 macOS's own ⌘Tab is turned off only while Hawkeye's runs (it needs Accessibility). It comes back
-when Hawkeye quits, is killed or crashes, and at logout. If it ever stays off, run
+whenever Hawkeye stops, even by Force Quit: a small watcher process (a second `Hawkeye` in
+Activity Monitor) turns it back on. While secure input is on (a password field, a password
+manager, Terminal's Secure Keyboard Entry), Hawkeye can't see keys, so macOS's ⌘Tab takes over
+until it's off. If ⌘Tab ever stays dead, run
 `/Applications/Hawkeye.app/Contents/MacOS/Hawkeye --restore-cmd-tab`.
 
 ## Build and run
@@ -113,7 +116,7 @@ swift test                                  # double-tap detector, matching, OCR
 
 - **Activation** (`DoubleTap.swift`, `KeyTap.swift`): an event tap watches modifier changes.
   Two bare ⌘ presses, each under 0.35 s and starting within 0.4 s of the last release, open
-  Hawkeye on the focused window. One bare press held 0.6–3 s opens it on the whole screen; it
+  Hawkeye on the focused window. One bare press held 1–3 s opens it on the whole screen; it
   fires on release, so holding ⌘ before a shortcut or ⌘Tab never opens it. After Esc closes a
   window search, the tap takes a second Esc for 0.35 s (the app never sees it) to widen. A press used in a shortcut (⌘C), combined with ⇧ ⌃ ⌥, or separated by typing or a
   click doesn't count. ⌘ events always pass through, so apps see nothing unusual.
@@ -169,6 +172,8 @@ swift test                                  # double-tap detector, matching, OCR
   from the app while Hawkeye is open.
 - Chromium and Electron apps build their web accessibility tree on request. Hawkeye asks as soon
   as it opens, but the very first search in such an app can miss web content.
+- After a switch, the window grid is skipped if you already typed or clicked by the time it's
+  ready, so it never takes a key meant for the app.
 - The window grid lists windows on the current Space only (and minimized ones); windows on
   other Spaces or behind a full-screen app aren't shown. ⌘Tab's app grid lists every app.
 - ⌘Tab replacement uses private macOS calls, which a future macOS could change.
