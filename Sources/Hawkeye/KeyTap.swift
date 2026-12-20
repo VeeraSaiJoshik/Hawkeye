@@ -12,6 +12,13 @@ enum KeyCommand: Equatable {
     case area(Int), scroll(Nav.Direction), escape, widen
 }
 
+/// Keys for Hawkeye's ⌘Tab switcher. `start`: ⌘Tab (reversed with ⇧). `step`: Tab or ⇧Tab
+/// again. `commit`: ⌘ released (apps) or Return (windows). `cancel`: Esc, a click, or (in the
+/// window grid) any other key, which then goes on to the app.
+enum SwitchKey: Equatable {
+    case start(reverse: Bool), step(Int), arrow(Nav.Direction), commit, cancel
+}
+
 private func tapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType,
                          _ event: CGEvent, _ context: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
     guard let context else { return Unmanaged.passUnretained(event) }
@@ -32,6 +39,14 @@ final class KeyTap {
     var scrollsArea: () -> Bool = { false }
     /// True while Hawkeye mode owns the keyboard.
     var capturing = false
+
+    /// Hawkeye's ⌘Tab: `apps` while ⌘ is held over the app grid, `windows` while the window
+    /// grid waits for a pick.
+    enum Switching { case off, apps, windows }
+    var switching = Switching.off
+    var onSwitch: (SwitchKey) -> Void = { _ in }
+    /// True while Hawkeye's switcher stands in for macOS's ⌘Tab.
+    var takesCommandTab = false
     var running: Bool { tap != nil }
 
     private var tap: CFMachPort?
@@ -101,6 +116,7 @@ final class KeyTap {
         switch type {
         case .flagsChanged:
             let flags = event.flags
+            if switching == .apps && !flags.contains(.maskCommand) { onSwitch(.commit) } // ⌘ let go
             let input = DoubleTap.Input.modifiers(command: flags.contains(.maskCommand),
                                                   others: !flags.intersection([.maskShift, .maskControl, .maskAlternate]).isEmpty,
                                                   time: ProcessInfo.processInfo.systemUptime)
@@ -112,6 +128,7 @@ final class KeyTap {
             return pass // ⌘ alone does nothing in apps, so it always goes through
         case .leftMouseDown, .rightMouseDown:
             _ = doubleTap.handle(.other)
+            if switching != .off { onSwitch(.cancel) }
             if capturing { onCommand(.cancel) }
             return pass
         case .scrollWheel:
@@ -125,6 +142,7 @@ final class KeyTap {
         let down = type == .keyDown
         if down { _ = doubleTap.handle(.other) }
         if !down && eaten.remove(code) != nil { return nil }
+        if down, let taken = switchKey(code, event) { return taken ? nil : pass }
         if down && !capturing && escapeUntil > 0 {
             let second = code == 53 && ProcessInfo.processInfo.systemUptime < escapeUntil
             escapeUntil = 0
@@ -135,6 +153,47 @@ final class KeyTap {
             }
         }
         return capturing ? capture(code, down: down, event: event) : pass
+    }
+
+    /// ⌘Tab and the switcher's keys. True: the key is taken. False: it goes on to the app.
+    /// Nil: not a switcher key.
+    private func switchKey(_ code: Int, _ event: CGEvent) -> Bool? {
+        let flags = event.flags
+        let shift = flags.contains(.maskShift)
+        let directions: [Int: Nav.Direction] = [123: .left, 124: .right, 125: .down, 126: .up]
+        if takesCommandTab, code == 48, flags.contains(.maskCommand),
+           flags.intersection([.maskControl, .maskAlternate]).isEmpty {
+            eaten.insert(code)
+            if switching == .apps {
+                onSwitch(.step(shift ? -1 : 1))
+            } else {
+                if capturing { onCommand(.cancel) } // ⌘Tab leaves Hawkeye mode for the switcher
+                onSwitch(.start(reverse: shift))
+            }
+            return true
+        }
+        switch switching {
+        case .off:
+            return nil
+        case .apps:
+            // ⌘ is held: the grid takes every key.
+            eaten.insert(code)
+            if let direction = directions[code] { onSwitch(.arrow(direction)) }
+            else if code == 53 { onSwitch(.cancel) }  // esc
+            else if code == 50 { onSwitch(.step(-1)) } // ⌘`: back one, as in macOS's switcher
+            return true
+        case .windows:
+            if let direction = directions[code] { onSwitch(.arrow(direction)) }
+            else if code == 48 { onSwitch(.step(shift ? -1 : 1)) }
+            else if code == 36 || code == 76 || code == 49 { onSwitch(.commit) } // return, enter, space
+            else if code == 53 { onSwitch(.cancel) }
+            else {
+                onSwitch(.cancel) // typing goes to the app, which keeps its front window
+                return false
+            }
+            eaten.insert(code)
+            return true
+        }
     }
 
     private func capture(_ code: Int, down: Bool, event: CGEvent) -> Unmanaged<CGEvent>? {

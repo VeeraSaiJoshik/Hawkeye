@@ -44,6 +44,23 @@ Press any button on screen from the keyboard.
    command. Hawkeye stays open, chaining commands, until **Esc** (or another double tap of ⌘).
    A mouse click or a ⌘ shortcut also closes it. **Delete** or typing goes back to the query.
 
+## ⌘Tab
+
+Hawkeye replaces macOS's app switcher.
+
+- **Hold ⌘ and press Tab**: a grid of your apps, most recently used first, with the previous app
+  selected. **Tab** / **⇧Tab**, **⌘\`** or the **arrow keys** move; **release ⌘** to switch; **Esc**
+  cancels. A quick ⌘Tab switches straight to the previous app without the grid flashing up.
+- If the app you land on has **more than one window**, a second grid shows them with live
+  thumbnails (minimized ones included). **Arrow keys** pick, **Return** (or Space) opens the
+  window, **Esc** keeps the front one. A click, or typing anything else, closes the grid and goes
+  to the app as usual. An app whose only window is minimized gets it back.
+- **Replace ⌘Tab** in the menu bar icon turns this off and gives you macOS's switcher back.
+
+macOS's own ⌘Tab is turned off only while Hawkeye's runs (it needs Accessibility). It comes back
+when Hawkeye quits, is killed or crashes, and at logout. If it ever stays off, run
+`/Applications/Hawkeye.app/Contents/MacOS/Hawkeye --restore-cmd-tab`.
+
 ## Build and run
 
 ```sh
@@ -86,6 +103,8 @@ swift test                                  # double-tap detector, matching, OCR
 .build/debug/Hawkeye --nav-demo down,right  # open and move with ⌘⇧ arrows, without the keyboard
 .build/debug/Hawkeye --areas                # list the scrollable areas ⌥←/→ cycles through
 .build/debug/Hawkeye --nav-demo area+,area+ # select areas as ⌥→ would, without the keyboard
+.build/debug/Hawkeye --switcher-demo apps   # show the ⌘Tab app grid for 4 s, switching nothing
+.build/debug/Hawkeye --switcher-demo windows # show the front app's window grid, raising nothing
 .build/debug/Hawkeye --demo save            # open, type and search by itself, for screenshots
 .build/debug/Hawkeye --demo save --press    # ...then press the first match
 ```
@@ -126,6 +145,14 @@ swift test                                  # double-tap detector, matching, OCR
   raised if behind, then pressed (text fields focused, rows clicked); OCR text is clicked after
   bringing its app forward.
 
+- **⌘Tab** (`Switcher.swift`): macOS's switcher is symbolic hot keys 1 and 2 (⌘Tab, ⌘⇧Tab),
+  turned off with the private `CGSSetSymbolicHotKeyEnabled`, as app switchers like AltTab do, so
+  ⌘Tab reaches the event tap. Apps are ordered by last activation (seeded from window z-order).
+  Switching sets the app frontmost through Accessibility as well as `activate()`, since macOS can
+  ignore activation requests from a background app. Windows come from `AXWindows` (standard
+  windows only); thumbnails from ScreenCaptureKit, matched by window number
+  (`_AXUIElementGetWindow`, private), at most 520 px wide.
+
 ## Limits
 
 - Password fields and Terminal's Secure Keyboard Entry turn on secure input, which hides typed
@@ -142,4 +169,7 @@ swift test                                  # double-tap detector, matching, OCR
   from the app while Hawkeye is open.
 - Chromium and Electron apps build their web accessibility tree on request. Hawkeye asks as soon
   as it opens, but the very first search in such an app can miss web content.
+- The window grid lists windows on the current Space only (and minimized ones); windows on
+  other Spaces or behind a full-screen app aren't shown. ⌘Tab's app grid lists every app.
+- ⌘Tab replacement uses private macOS calls, which a future macOS could change.
 - Labels are read locally to find matches and are never stored or sent anywhere.

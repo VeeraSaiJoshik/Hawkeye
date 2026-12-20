@@ -3,6 +3,14 @@ import ApplicationServices
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let controller = Controller()
+    lazy var switcher = Switcher(tap: controller.tap)
+    var commandTab: NSMenuItem!
+    var switcherDemo: String?
+    /// Hawkeye's ⌘Tab in place of macOS's, on unless turned off in the menu.
+    var wantsCommandTab: Bool {
+        get { UserDefaults.standard.object(forKey: "replaceCommandTab") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "replaceCommandTab") }
+    }
     var statusItem: NSStatusItem!
     var access: NSMenuItem!
     var screen: NSMenuItem!
@@ -26,14 +34,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         access.target = self
         screen = menu.addItem(withTitle: "", action: #selector(requestScreen), keyEquivalent: "")
         screen.target = self
+        commandTab = menu.addItem(withTitle: "Replace ⌘Tab", action: #selector(toggleCommandTab), keyEquivalent: "")
+        commandTab.target = self
         menu.addItem(withTitle: "Relaunch Hawkeye", action: #selector(relaunch), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Hawkeye", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
-        if demo == nil && navDemo == nil {
+        if demo == nil && navDemo == nil && switcherDemo == nil {
+            // A crash may have left macOS's ⌘Tab off; it comes back until Hawkeye's is ready.
+            SystemSwitcher.restore()
             // Without Accessibility, the ⌘ double tap still works: it asks for what is missing.
             startWhenTrusted()
+        }
+
+        if let stage = switcherDemo {
+            // `--switcher-demo apps|windows`: show a grid for screenshots, then quit. Nothing is
+            // switched: the app grid closes without committing, and the window grid shows the
+            // front app's windows without raising any.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                if stage == "windows", let front = NSWorkspace.shared.frontmostApplication {
+                    self.switcher.offerWindows(of: front)
+                } else {
+                    self.switcher.handle(.start(reverse: false))
+                    self.switcher.handle(.step(1))
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.switcher.hide(); NSApp.terminate(nil) }
+            return
         }
 
         if let steps = navDemo {
@@ -67,14 +95,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func startWhenTrusted() {
-        if AXIsProcessTrusted() && controller.tap.start() { return }
+        if AXIsProcessTrusted() && controller.tap.start() { return applyCommandTab() }
         controller.tap.watchWithoutAccess()
         poll?.invalidate()
         poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
             guard let self, AXIsProcessTrusted(), self.controller.tap.start() else { return }
             timer.invalidate()
+            self.applyCommandTab()
             self.controller.accessibilityGranted()
         }
+    }
+
+    /// macOS's ⌘Tab goes off only once the tap that replaces it runs, so it never goes missing.
+    private func applyCommandTab() {
+        let on = wantsCommandTab && controller.tap.running
+        _ = switcher
+        controller.tap.takesCommandTab = on
+        if on { SystemSwitcher.replace() } else { SystemSwitcher.restore() }
+    }
+
+    @objc func toggleCommandTab() {
+        wantsCommandTab.toggle()
+        applyCommandTab()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        SystemSwitcher.restore()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -86,17 +132,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let recording = Permissions.screenRecording
         screen.title = recording ? "Screen Recording granted (OCR on)" : "Allow Screen Recording for OCR…"
         screen.isEnabled = !recording
+        commandTab.state = wantsCommandTab ? .on : .off
     }
 
     @objc func requestScreen() { Permissions.requestScreenRecording() }
 
     /// macOS applies a new Screen Recording grant only to a fresh launch.
     @objc func relaunch() {
+        // Start the new copy only after this one has quit, so this one turning macOS's ⌘Tab
+        // back on as it quits can't undo the new one turning it off.
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        task.arguments = ["-n", Bundle.main.bundlePath]
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 0.6; /usr/bin/open -n \"$0\"", Bundle.main.bundlePath]
         try? task.run()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
+        NSApp.terminate(nil)
     }
 
     @objc func openHawkeye() {
@@ -192,6 +241,12 @@ func areas() -> Never {
 }
 
 let arguments = CommandLine.arguments
+if arguments.contains("--restore-cmd-tab") {
+    // Turn macOS's ⌘Tab back on, should a crash have left it off.
+    SystemSwitcher.restore()
+    print("macOS ⌘Tab is on again.")
+    exit(0)
+}
 if let i = arguments.firstIndex(of: "--dump"), i + 1 < arguments.count { dump(arguments[i + 1]) }
 if arguments.contains("--controls") { controls() }
 if arguments.contains("--areas") { areas() }
@@ -201,6 +256,9 @@ let delegate = AppDelegate()
 if let i = arguments.firstIndex(of: "--demo"), i + 1 < arguments.count { delegate.demo = arguments[i + 1] }
 if let i = arguments.firstIndex(of: "--nav-demo"), i + 1 < arguments.count {
     delegate.navDemo = arguments[i + 1].split(separator: ",").map(String.init)
+}
+if let i = arguments.firstIndex(of: "--switcher-demo") {
+    delegate.switcherDemo = i + 1 < arguments.count ? arguments[i + 1] : "apps"
 }
 app.delegate = delegate
 app.setActivationPolicy(.accessory)

@@ -137,3 +137,20 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Panes.pick(Array(frames[0...1])) == [1])
     }
 }
+
+@Suite struct SwitcherGridTests {
+    @Test func arrowsWrapSidewaysAndStopAtTopAndBottom() {
+        // 7 tiles in rows of 3:  0 1 2 / 3 4 5 / 6
+        #expect(GridNav.move(2, count: 7, columns: 3, .right) == 3)
+        #expect(GridNav.move(0, count: 7, columns: 3, .left) == 6)
+        #expect(GridNav.move(6, count: 7, columns: 3, .right) == 0)
+        #expect(GridNav.move(1, count: 7, columns: 3, .down) == 4)
+        #expect(GridNav.move(4, count: 7, columns: 3, .down) == 4) // nothing under 4
+        #expect(GridNav.move(1, count: 7, columns: 3, .up) == 1)
+    }
+
+    @Test func windowGridsStaySquareish() {
+        #expect([1, 2, 3, 4, 5, 9, 12].map { GridNav.columns(count: $0, windows: true) } == [1, 2, 3, 2, 3, 3, 4])
+        #expect(GridNav.columns(count: 14, windows: false) == 8)
+    }
+}
