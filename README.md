@@ -40,8 +40,8 @@ Press any button on screen from the keyboard.
 ## Build and run
 
 ```sh
-./scripts/build.sh          # builds and signs dist/Hawkeye.app
-open dist/Hawkeye.app
+./scripts/build.sh          # builds, signs and installs /Applications/Hawkeye.app
+open /Applications/Hawkeye.app
 ```
 
 Hawkeye needs two permissions in System Settings → Privacy & Security. It doesn't ask at launch:
@@ -54,10 +54,13 @@ Screen Recording. Until Accessibility is granted, Hawkeye can't use an event tap
   fresh launch, so choose **Relaunch Hawkeye** in the menu bar icon after turning it on. Without
   it Hawkeye still works, without OCR matches; the menu shows whether OCR is on.
 
-The app is ad-hoc signed, like an Xcode "Sign to Run Locally" build, because macOS refuses to
-launch apps signed with an Apple Development certificate and no provisioning profile (it
-reports them as malware). macOS ties an ad-hoc grant to one exact build, so after each rebuild
-grant both permissions again; `build.sh` clears the old entries so the prompts come back.
+Both are granted once and survive restarts and rebuilds. macOS ties a grant to the app's
+signature, so `build.sh` signs with an Apple Development certificate (free, from Xcode → Settings
+→ Accounts → Manage Certificates), which makes every build the same app to macOS. It skips revoked
+certificates, because macOS refuses to launch apps signed with one and reports them as malware.
+The permissions are only asked for again if the signing certificate's name changes, or after an
+ad-hoc build (`SIGN_IDENTITY=-`), which macOS treats as a new app every time. Separately, macOS
+may now and then ask to confirm that Hawkeye can keep recording the screen.
 
 On Macs with Apple Intelligence, Siri's keyboard shortcut defaults to **Press Either Command
 Key Twice**, which opens Siri together with Hawkeye. In System Settings → Apple Intelligence &
