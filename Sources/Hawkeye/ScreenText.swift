@@ -6,6 +6,32 @@ import Vision
 /// recognition (Vision). This catches text the Accessibility tree doesn't expose: canvases,
 /// images, terminals, and web pages that don't label their controls.
 enum ScreenText {
+    /// The pixels on one display, with the global point coordinates used when capturing them.
+    struct Frame {
+        let displayID: CGDirectDisplayID
+        let bounds: CGRect
+        let image: CGImage
+
+        /// Vision reports normalized rectangles with a bottom-left origin. AX uses global
+        /// points with a top-left origin, even on a display to the left of the primary one.
+        static func rect(for box: CGRect, in bounds: CGRect) -> CGRect {
+            CGRect(x: bounds.minX + box.minX * bounds.width,
+                   y: bounds.minY + (1 - box.maxY) * bounds.height,
+                   width: box.width * bounds.width, height: box.height * bounds.height)
+        }
+
+        /// Keep Vision's candidates so each query can ask for its own substring boxes.
+        /// A failed request is distinct from a successful scan of a blank page.
+        func recognize() -> [VNRecognizedText]? {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            guard !Task.isCancelled,
+                  (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return nil }
+            return request.results?.compactMap { $0.topCandidates(1).first }
+        }
+    }
+
     /// With a region (global, top-left origin), only that part of the screen is read.
     static func find(_ query: String, windows: [Walker.Window], region: CGRect? = nil) async -> [Target] {
         guard CGPreflightScreenCaptureAccess(),
@@ -18,7 +44,11 @@ enum ScreenText {
                 let bounds = CGDisplayBounds(display.displayID)
                 let area = region.map { $0.intersection(bounds) } ?? bounds
                 guard !area.isNull, area.width >= 8, area.height >= 8 else { continue }
-                group.addTask { await scan(display, area: area, excluding: mine, query: query, windows: windows) }
+                group.addTask {
+                    guard let frame = await capture(display, area: area, excluding: mine),
+                          let lines = frame.recognize() else { return [] }
+                    return matches(query, in: lines, bounds: area, windows: windows)
+                }
             }
             var all: [Target] = []
             for await hits in group { all += hits }
@@ -27,8 +57,8 @@ enum ScreenText {
     }
 
     /// Reads `bounds`, a part of the display in global coordinates (top-left origin).
-    private static func scan(_ display: SCDisplay, area bounds: CGRect, excluding mine: [SCRunningApplication],
-                             query: String, windows: [Walker.Window]) async -> [Target] {
+    private static func capture(_ display: SCDisplay, area bounds: CGRect,
+                                excluding mine: [SCRunningApplication]) async -> Frame? {
         let filter = SCContentFilter(display: display, excludingApplications: mine, exceptingWindows: [])
         let config = SCStreamConfiguration()
         let scale = CGFloat(filter.pointPixelScale)
@@ -37,25 +67,23 @@ enum ScreenText {
         config.width = Int(bounds.width * scale)
         config.height = Int(bounds.height * scale)
         config.showsCursor = false
-        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        else { return [] }
+        guard !Task.isCancelled,
+              let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        else { return nil }
+        return Frame(displayID: display.displayID, bounds: bounds, image: image)
+    }
 
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return [] }
-
+    /// Resolve ownership and AX hit tests against the windows at query time.
+    private static func matches(_ query: String, in lines: [VNRecognizedText], bounds: CGRect,
+                                windows: [Walker.Window]) -> [Target] {
         let front = NSWorkspace.shared.frontmostApplication
         var found: [Target] = []
-        for observation in request.results ?? [] {
-            guard let candidate = observation.topCandidates(1).first else { continue }
+        for candidate in lines {
+            guard !Task.isCancelled else { return [] }
             let line = candidate.string
             for hit in Match.occurrences(of: query, in: line) {
                 guard let box = (try? candidate.boundingBox(for: hit.range))??.boundingBox else { continue }
-                // Vision boxes are normalized with a bottom-left origin.
-                let rect = CGRect(x: bounds.minX + box.minX * bounds.width,
-                                  y: bounds.minY + (1 - box.maxY) * bounds.height,
-                                  width: box.width * bounds.width, height: box.height * bounds.height)
+                let rect = Frame.rect(for: box, in: bounds)
                 let center = CGPoint(x: rect.midX, y: rect.midY)
                 // The frontmost window under the text is the one showing it.
                 let owner = windows.filter { $0.frame.contains(center) }.min { $0.cgIndex < $1.cgIndex }

@@ -73,6 +73,12 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Match.occurrences(of: "chat", in: "Chat").map(\.quality) == [3])
     }
 
+    @Test func ocrBoxesUseTheCapturedRegionInGlobalPoints() {
+        let region = CGRect(x: -960, y: 120, width: 800, height: 400)
+        let box = CGRect(x: 0.25, y: 0.75, width: 0.5, height: 0.125)
+        #expect(ScreenText.Frame.rect(for: box, in: region) == CGRect(x: -760, y: 170, width: 400, height: 50))
+    }
+
     @Test func visibleTextComesBeforeIconsAndMenusWhateverTheWindow() {
         func target(_ label: String, rank: Int, tier: Target.Tier) -> Target {
             Target(element: nil, window: nil, pid: 0, appName: "", label: label, role: "AXButton",
