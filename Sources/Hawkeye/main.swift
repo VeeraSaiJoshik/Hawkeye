@@ -70,14 +70,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         if let steps = navDemo {
-            // `--nav-demo down,right`: open and move with ⌘⇧ + arrows, without the keyboard.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.controller.open() }
+            // `--nav-demo scroll,right,return`: the arrow modes, without the keyboard. Quits at the end.
+            if let mode = Self.demoModes[steps[0]] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.controller.enter(mode) }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.controller.open() }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8 + Double(steps.count) * 1.5) { NSApp.terminate(nil) }
             for (i, step) in steps.enumerated() {
-                let direction: Nav.Direction = ["up": .up, "down": .down, "left": .left][step] ?? .right
+                let directions: [String: Nav.Direction] = ["up": .up, "down": .down, "left": .left, "right": .right]
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.8 + Double(i) * 1.5) {
                     // `area+` / `area-`: ⌥→ / ⌥←.
                     if step.hasPrefix("area") { return self.controller.handle(.area(step.hasSuffix("-") ? -1 : 1)) }
-                    self.controller.handle(.arrow(direction))
+                    if step.hasPrefix("find:") {
+                        self.controller.handle(.type(String(step.dropFirst(5))))
+                        return self.controller.handle(.submit)
+                    }
+                    if step == "return" { return self.controller.handle(.submit) }
+                    if step == "esc" { return self.controller.handle(.escape) }
+                    if let direction = directions[step] { return self.controller.handle(.move(direction)) }
+                    // `near-down`: ⌘⇧ + ↓, to any control nearby.
+                    if let direction = directions[String(step.dropFirst(5))] { self.controller.handle(.arrow(direction)) }
                 }
             }
             return
@@ -98,6 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
     }
+
+    private static let demoModes: [String: Model.Mode] = ["scroll": .scroll]
 
     private func startWhenTrusted() {
         if AXIsProcessTrusted() && controller.tap.start() { return applyCommandTab() }
@@ -219,10 +234,18 @@ func dump(_ query: String) -> Never {
     exit(0)
 }
 
-/// `Hawkeye --controls`: list the controls the arrow keys can reach in the front window.
+/// The front app's window, or the named app's (`--areas Messages`) without bringing it forward.
+func inspected(_ flag: String, _ walker: Walker) -> Walker.Window {
+    let i = arguments.firstIndex(of: flag)!
+    let name = i + 1 < arguments.count ? arguments[i + 1] : NSWorkspace.shared.frontmostApplication?.localizedName
+    guard let window = walker.windows().first(where: { $0.appName == name }) else { print("no visible window"); exit(1) }
+    return window
+}
+
+/// `Hawkeye --controls [app]`: list the controls the arrow keys can reach in a window.
 func controls() -> Never {
     let walker = Walker(query: "", everything: true)
-    guard let window = walker.windows().first else { print("no window"); exit(1) }
+    let window = inspected("--controls", walker)
     let start = Date()
     let items = walker.controls(window)
     print("\(window.appName): \(items.count) controls in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
@@ -239,11 +262,10 @@ func controls() -> Never {
     exit(0)
 }
 
-/// `Hawkeye --areas`: list the scrollable areas ⌥←/→ cycles through in the front window.
+/// `Hawkeye --areas [app]`: list a window's scrollable areas, as ⌃⌘S highlights them.
 func areas() -> Never {
     let walker = Walker(query: "", everything: true)
-    guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-          let window = walker.windows().first(where: { $0.pid == pid }) else { print("no window"); exit(1) }
+    let window = inspected("--areas", walker)
     let start = Date()
     let items = walker.scrollAreas(window)
     print("\(window.appName): \(items.count) scrollable areas in \(Int(Date().timeIntervalSince(start) * 1000)) ms")

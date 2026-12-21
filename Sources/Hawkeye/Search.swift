@@ -547,12 +547,23 @@ final class Walker {
         let budget = Date().addingTimeInterval(1.2)
         nodes = 0
         stopped = false
-        func visit(_ node: Node, depth: Int, clip: CGRect, web: Bool) {
+        // Catalyst apps (Messages) have no AXScrollArea: a plain group that scrolls says so in its
+        // actions. Everything inside repeats them, so only the outermost one counts.
+        func scrolls(_ element: AXUIElement) -> Bool {
+            !Self.actions(element).isDisjoint(with: ["AXScrollDownByPage", "AXScrollUpByPage",
+                                                     "AXScrollLeftByPage", "AXScrollRightByPage"])
+        }
+        func visit(_ node: Node, depth: Int, clip: CGRect, web: Bool, inScroller: Bool) {
             nodes += 1
             if nodes >= 12_000 || nodes % 100 == 0 && Date() >= budget { stopped = true }
             guard !stopped, depth < 80 else { return }
             let web = web || node.role == "AXWebArea"
             if node.role == "AXScrollArea" || node.role == "AXWebArea" { found.append((node.element, node.label, node.frame)) }
+            var inScroller = inScroller || node.role == "AXScrollArea"
+            if !web, !inScroller, node.role == "AXGroup", scrolls(node.element) {
+                found.append((node.element, node.label, node.frame))
+                inScroller = true
+            }
             let clip = node.role == "AXScrollArea" || node.role == "AXWebArea" ? clip.intersection(node.frame) : clip
             guard !clip.isNull else { return }
             // Boxes too small to hold an area are not opened.
@@ -564,9 +575,9 @@ final class Walker {
                     found.append((children[i].element, children[i].label, children[i].frame))
                 }
             }
-            for child in children { visit(child, depth: depth + 1, clip: clip, web: web) }
+            for child in children { visit(child, depth: depth + 1, clip: clip, web: web, inScroller: inScroller) }
         }
-        if let root = read(window.element) { visit(root, depth: 0, clip: window.frame, web: false) }
+        if let root = read(window.element) { visit(root, depth: 0, clip: window.frame, web: false, inScroller: false) }
         // Only what is on screen: the part inside the window, with its center not covered.
         let shown = found.map { $0.frame.intersection(window.frame) }
         return Panes.pick(shown).compactMap { i in
@@ -647,6 +658,12 @@ final class Walker {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
         return value
+    }
+
+    static func actions(_ element: AXUIElement) -> Set<String> {
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(element, &names) == .success else { return [] }
+        return Set(names as? [String] ?? [])
     }
 
     static func element(_ value: CFTypeRef?) -> AXUIElement? {

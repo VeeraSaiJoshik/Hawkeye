@@ -36,6 +36,8 @@ final class KeyTap {
 
     var onActivate: (Search.Scope) -> Void = { _ in }
     var onCommand: (KeyCommand) -> Void = { _ in }
+    /// ⌃⌘S: highlight the scrollable areas, whether or not Hawkeye is open.
+    var onEnter: (Model.Mode) -> Void = { _ in }
     /// True while something is highlighted, so plain arrow keys move between the highlights
     /// instead of reaching the app.
     var takesArrows: () -> Bool = { false }
@@ -150,6 +152,14 @@ final class KeyTap {
             _ = doubleTap.handle(.other)
         }
         if !down && eaten.remove(code) != nil { return nil }
+        if down && switching != .apps && Self.isScrollShortcut(event) {
+            eaten.insert(code)
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                if switching == .windows { onSwitch(.cancel) }
+                onEnter(.scroll)
+            }
+            return nil
+        }
         if down, let taken = switchKey(code, event) { return taken ? nil : pass }
         if down && !capturing && escapeUntil > 0 {
             let second = code == 53 && ProcessInfo.processInfo.systemUptime < escapeUntil
@@ -161,6 +171,13 @@ final class KeyTap {
             }
         }
         return capturing ? capture(code, down: down, event: event) : pass
+    }
+
+    /// ⌃⌘S, by the letter the key types, so it follows the keyboard layout.
+    private static func isScrollShortcut(_ event: CGEvent) -> Bool {
+        guard event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]) == [.maskCommand, .maskControl]
+        else { return false }
+        return NSEvent(cgEvent: event)?.charactersIgnoringModifiers?.lowercased() == "s"
     }
 
     /// ⌘Tab and the switcher's keys. True: the key is taken. False: it goes on to the app.

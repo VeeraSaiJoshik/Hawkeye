@@ -23,13 +23,29 @@ struct Shown: Identifiable {
 @Observable
 final class Model {
     enum Phase { case hidden, emerging, typing, targeting, pressing, leaving }
+    /// What the highlights are: matches for a query, or every scrollable area of the window (⌃⌘S).
+    enum Mode { case search, scroll }
 
     var phase: Phase = .hidden
     /// What the search covers: the window being worked in, or the whole screen.
     var scope: Search.Scope = .window { didSet { layoutBar() } }
     var query = "" { didSet { layoutBar() } }
+    var mode: Mode = .search { didSet { layoutBar() } }
+    /// Scroll mode, after Return: the arrow keys scroll the selected area instead of moving on.
+    var locked = false
     /// What the empty bar says.
-    var placeholder: String { scope == .window ? "Find in this window" : "Find anywhere on screen" }
+    var placeholder: String {
+        switch mode {
+        case .search: return scope == .window ? "Find in this window" : "Find anywhere on screen"
+        case .scroll: return locked ? "Scroll with the arrow keys" : "Choose an area to scroll"
+        }
+    }
+    var symbol: String {
+        switch mode {
+        case .search: return scope == .window ? "macwindow" : "scope"
+        case .scroll: return "arrow.up.and.down"
+        }
+    }
     /// Shown instead of the query when Hawkeye can't run yet (a permission is missing).
     var notice: String? { didSet { layoutBar() } }
     var searching = false
@@ -94,6 +110,8 @@ final class Model {
             home = CGRect(x: frame.midX - 90, y: frame.maxY - menuBar - 2, width: 180, height: 2)
         }
         reset()
+        mode = .search
+        locked = false
         layoutBar()
         phase = .emerging
     }
@@ -112,6 +130,17 @@ final class Model {
         selected = 0
         focus = nil
         moved = false
+    }
+
+    /// Highlight exactly these, with the ring on one of them.
+    func show(_ found: [Target], selecting index: Int) {
+        focus = nil
+        targets = found.map { target in
+            defer { nextID += 1 }
+            return Shown(id: nextID, target: target)
+        }
+        selected = index
+        moved = true
     }
 
     /// Merge newly found matches. A control found twice (by its label and by OCR) is kept
@@ -279,7 +308,7 @@ struct ScreenOverlay: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            if model.phase == .targeting {
+            if model.phase == .targeting && !model.locked {
                 ForEach(model.targets) { shown in
                     if shown.id != model.current?.id { Outline(shown: shown, rect: local(shown.rect)) }
                 }
@@ -375,8 +404,7 @@ private struct Prompt: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            // A window for the window scope, the scope icon for the whole screen.
-            Image(systemName: model.scope == .window ? "macwindow" : "scope")
+            Image(systemName: model.symbol)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.cyan)
                 .contentTransition(.symbolEffect(.replace))
@@ -384,7 +412,7 @@ private struct Prompt: View {
                 Text(model.notice ?? (model.query.isEmpty ? model.placeholder : model.query))
                     .foregroundStyle(model.query.isEmpty && model.notice == nil ? .secondary : .primary)
                     .lineLimit(1)
-                if model.notice == nil && model.phase == .typing {
+                if model.notice == nil && model.phase == .typing && model.mode == .search {
                     Capsule().fill(.cyan).frame(width: 2, height: 20).opacity(blink ? 0.15 : 1)
                 }
             }
@@ -448,13 +476,19 @@ private struct Chip: View {
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            Text(shown.target.kind == .scroll ? "⌥← →  ↑ ↓ scroll  esc" : model.focus == nil ? "← ↑ ↓ →  ↩  esc" : "⌘⇧ arrows  ↩  esc")
+            Text(hint)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .glassEffect(.regular, in: Capsule())
+    }
+
+    private var hint: String {
+        if model.mode == .scroll { return model.locked ? "← ↑ ↓ → scroll  esc" : "← ↑ ↓ → choose  ↩ scroll  esc" }
+        if shown.target.kind == .scroll { return "⌥← →  ↑ ↓ scroll  esc" }
+        return model.focus == nil ? "← ↑ ↓ →  ↩  esc" : "⌘⇧ arrows  ↩  esc"
     }
 
     private var subtitle: String {

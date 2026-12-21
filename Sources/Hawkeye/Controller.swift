@@ -4,7 +4,8 @@ import ApplicationServices
 /// Hawkeye mode: double tap ⌘ → type a word → Return → arrow keys through the matches (⌘⇧ +
 /// arrow to any nearby control) → Return presses, then the bubble returns for the next command until Esc.
 /// The double tap searches the window being worked in; a long hold of ⌘, or Esc twice, the
-/// whole screen.
+/// whole screen. ⌃⌘S highlights the window's scrollable areas instead: arrows choose one, Return
+/// locks onto it, and then the arrows scroll it.
 final class Controller {
     let tap = KeyTap()
     let model = Model()
@@ -20,17 +21,23 @@ final class Controller {
     /// (they don't move when their content does); dropped on a press, a search or closing.
     private var areas: [Target] = []
     private var areasLoading = false
+    /// Counts requests for a window's scrollable areas, so a late answer is dropped.
+    private var collecting = 0
 
     init() {
         tap.onActivate = { [weak self] scope in self?.activate(scope) }
         tap.onCommand = { [weak self] command in self?.handle(command) }
-        tap.takesArrows = { [weak self] in self?.model.phase == .targeting }
+        tap.onEnter = { [weak self] mode in self?.enter(mode) }
+        tap.takesArrows = { [weak self] in
+            guard let self else { return false }
+            return self.model.phase == .targeting || self.model.mode != .search
+        }
     }
 
     var isOpen: Bool { model.phase != .hidden && model.phase != .leaving }
-    /// The scrollable area the ring is on, if any: the arrow keys scroll it.
+    /// The scrollable area the arrow keys scroll, if any: one picked with ⌥←/→, or locked with Return.
     private var selectedArea: Target? {
-        guard model.phase == .targeting, let target = model.current?.target, target.kind == .scroll else { return nil }
+        guard model.phase == .targeting, model.mode != .scroll || model.locked, let target = model.current?.target, target.kind == .scroll else { return nil }
         return target
     }
     /// Screen Recording is asked for once per launch, not on every double tap.
@@ -97,9 +104,76 @@ final class Controller {
         DispatchQueue.global(qos: .userInitiated).async { Walker.wake() }
     }
 
+    /// ⌃⌘S: highlight every scrollable area of the window being worked in. Again to close.
+    func enter(_ mode: Model.Mode) {
+        guard Permissions.accessibility else { return }
+        if isOpen && model.mode == mode { return close() }
+        if isOpen {
+            clearSearch()
+            model.scope = .window
+        } else {
+            open(.window)
+        }
+        model.query = ""
+        model.message = nil
+        model.locked = false
+        model.mode = mode
+        model.searching = true
+        collecting += 1
+        let token = collecting
+        search.scrollAreas { [weak self] _, found in
+            guard let self, self.collecting == token, self.isOpen, self.model.mode == .scroll else { return }
+            self.model.searching = false
+            self.showAreas(found)
+        }
+    }
+
+    private func showAreas(_ found: [Target]) {
+        guard !found.isEmpty else {
+            model.message = "Nothing scrolls here"
+            model.shakes += 1
+            return
+        }
+        // Start on the area under the pointer (the innermost, if they nest), else the largest.
+        func size(_ i: Int) -> CGFloat { found[i].frame.width * found[i].frame.height }
+        let mouse = CGEvent(source: nil)?.location ?? .zero
+        let start = found.indices.filter { found[$0].frame.contains(mouse) }.min { size($0) < size($1) }
+            ?? found.indices.max { size($0) < size($1) }!
+        model.show(found.enumerated().map { i, area in
+            var area = area
+            area.detail = "\(area.appName) · scroll area \(i + 1) of \(found.count)"
+            return area
+        }, selecting: start)
+        model.phase = .targeting
+        if found.count == 1 { lockArea() } // nothing to choose between
+    }
+
+    /// Return on an area: from here the arrow keys scroll it, and so does the trackpad.
+    private func lockArea() {
+        guard let area = model.current?.target else { return }
+        model.locked = true
+        point(at: area.frame)
+    }
+
+    /// Drop the results and go back to the query bar.
+    private func clearSearch() {
+        search.cancel()
+        collecting += 1
+        model.searching = false
+        model.clearResults()
+        model.locked = false
+        forgetControls()
+        areas = []
+        model.phase = .typing
+    }
+
     func handle(_ command: KeyCommand) {
         switch (model.phase, command) {
         case (.typing, .type(let text)), (.emerging, .type(let text)):
+            if model.mode != .search { // typing always searches
+                clearSearch()
+                model.mode = .search
+            }
             model.query += text
             model.message = nil
         case (.typing, .backspace):
@@ -111,21 +185,21 @@ final class Controller {
         case (.typing, .submit):
             submit()
         case (.typing, .arrow(let direction)), (.targeting, .arrow(let direction)):
-            step(direction)
+            if model.mode == .search { step(direction) } else { move(direction) }
         case (.typing, .area(let offset)), (.targeting, .area(let offset)):
-            cycleArea(offset)
+            if model.mode == .search { cycleArea(offset) }
         case (.targeting, .move(let direction)):
             move(direction)
         case (_, .scrolled):
             scrolled()
+        case (.targeting, .submit) where model.mode == .scroll:
+            if !model.locked { lockArea() }
         case (.targeting, .submit):
             if selectedArea != nil { model.shakes += 1 } else { pressSelected() } // areas aren't clicked
         case (.targeting, .backspace), (.targeting, .clear), (.targeting, .type):
             // Back to the query: edit it and search again.
-            search.cancel()
-            model.searching = false
-            model.clearResults()
-            model.phase = .typing
+            clearSearch()
+            model.mode = .search
             if case .type(let text) = command { model.query += text }
             if command == .backspace, !model.query.isEmpty { model.query.removeLast() }
             if command == .clear { model.query = "" }
@@ -135,6 +209,11 @@ final class Controller {
             model.phase = .typing
             model.query = text
         case (_, .escape):
+            if model.locked, model.targets.count > 1 {
+                model.locked = false // back to choosing an area
+                return
+            }
+            guard model.mode == .search else { return close() }
             // In a window, a second Esc right away searches the whole screen instead.
             let scope = model.scope
             closedQuery = model.query
@@ -155,12 +234,8 @@ final class Controller {
         let query = isOpen ? model.query : closedQuery
         if isOpen {
             guard model.scope == .window else { return }
-            search.cancel()
-            model.searching = false
-            model.clearResults()
-            forgetControls()
-            areas = []
-            model.phase = .typing
+            clearSearch()
+            model.mode = .search
         } else {
             guard Permissions.accessibility, tap.running else { return }
             open(.screen)
@@ -218,7 +293,7 @@ final class Controller {
     /// their own on screen: they follow past the edge of the matches, one after the other, and
     /// lead back to the best match. On a scrollable area, scroll it.
     private func move(_ direction: Nav.Direction) {
-        guard let current = model.current else { return }
+        guard model.phase == .targeting, let current = model.current else { return }
         if selectedArea != nil { return scroll(direction) }
         if current.target.kind == .menu {
             model.move(direction == .down || direction == .right ? 1 : -1) // menus sort last, so this wraps to the best match
@@ -353,6 +428,7 @@ final class Controller {
 
     /// The app scrolled under Hawkeye: once it settles, move the highlights with their controls.
     private func scrolled() {
+        guard model.mode != .scroll else { return } // areas stay put when their content moves
         forgetControls()
         reframing?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -375,6 +451,7 @@ final class Controller {
     func close() {
         guard model.phase != .hidden else { return }
         areas = []
+        collecting += 1
         tap.capturing = false
         search.cancel()
         model.searching = false
