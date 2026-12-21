@@ -95,13 +95,15 @@ final class Controller {
         }
     }
 
-    func open(_ scope: Search.Scope = .window) {
+    func open(_ scope: Search.Scope = .window, mode: Model.Mode = .search) {
         guard !isOpen else { return }
         closing?.cancel()
         tap.capturing = true
         model.begin(on: NSScreen.main ?? NSScreen.screens[0])
         model.scope = scope
+        model.mode = mode
         overlay.show(model)
+        if mode == .search { search.prepareOCR(scope) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [model] in
             if model.phase == .emerging { model.phase = .typing }
         }
@@ -115,9 +117,10 @@ final class Controller {
         if isOpen && model.mode == mode { return close() }
         if isOpen {
             clearSearch()
+            search.invalidateOCR()
             model.scope = .window
         } else {
-            open(.window)
+            open(.window, mode: mode)
         }
         model.query = ""
         model.message = nil
@@ -261,19 +264,16 @@ final class Controller {
 
     func handle(_ command: KeyCommand) {
         switch (model.phase, command) {
-        case (.typing, .type(let text)), (.emerging, .type(let text)):
-            if model.mode != .search { // typing always searches
-                clearSearch()
-                model.mode = .search
-            }
-            model.query += text
+        case (.typing, .type), (.emerging, .type), (.typing, .backspace), (.typing, .clear),
+             (.targeting, .backspace), (.targeting, .clear), (.targeting, .type):
+            // Edits invalidate the submitted query, but the same pixels can serve the next one.
+            if model.phase == .targeting || model.searching || model.mode != .search { clearSearch() }
+            model.mode = .search
+            if case .type(let text) = command { model.query += text }
+            if command == .backspace, !model.query.isEmpty { model.query.removeLast() }
+            if command == .clear { model.query = "" }
             model.message = nil
-        case (.typing, .backspace):
-            if !model.query.isEmpty { model.query.removeLast() }
-            model.message = nil
-        case (.typing, .clear):
-            model.query = ""
-            model.message = nil
+            search.prepareOCR(model.scope)
         case (.typing, .submit):
             submit()
         case (.typing, .arrow(let direction)), (.targeting, .arrow(let direction)):
@@ -288,13 +288,6 @@ final class Controller {
             if !model.locked { lockArea() }
         case (.targeting, .submit):
             if selectedArea != nil { model.shakes += 1 } else { pressSelected() } // areas aren't clicked
-        case (.targeting, .backspace), (.targeting, .clear), (.targeting, .type):
-            // Back to the query: edit it and search again.
-            clearSearch()
-            model.mode = .search
-            if case .type(let text) = command { model.query += text }
-            if command == .backspace, !model.query.isEmpty { model.query.removeLast() }
-            if command == .clear { model.query = "" }
         case (.pressing, .type(let text)):
             // Already typing the next command while the press animates.
             refreshing?.cancel()
@@ -303,6 +296,7 @@ final class Controller {
             model.mode = .search
             model.phase = .typing
             model.query = text
+            search.prepareOCR(model.scope)
         case (_, .escape):
             if model.locked, model.targets.count > 1 {
                 model.locked = false // back to choosing an area
@@ -329,6 +323,7 @@ final class Controller {
         let query = isOpen ? model.query : closedQuery
         if isOpen {
             guard model.scope == .window else { return }
+            search.invalidateOCR()
             clearSearch()
             model.mode = .search
         } else {
@@ -339,6 +334,7 @@ final class Controller {
         model.message = nil
         model.query = query
         if !query.trimmingCharacters(in: .whitespaces).isEmpty { submit() }
+        else { search.prepareOCR(.screen) }
     }
 
     func submit() {
@@ -374,6 +370,7 @@ final class Controller {
     private func pressSelected() {
         guard let target = model.current?.target else { return }
         search.cancel()
+        search.invalidateOCR()
         model.searching = false
         model.phase = .pressing
         forgetControls() // the press may change what is on screen
@@ -395,10 +392,11 @@ final class Controller {
             }
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [model] in
-            guard model.phase == .pressing else { return }
-            model.reset()
-            model.phase = .typing
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, self.model.phase == .pressing else { return }
+            self.model.reset()
+            self.model.phase = .typing
+            self.search.prepareOCR(self.model.scope)
         }
     }
 
@@ -563,9 +561,18 @@ final class Controller {
             return refreshClickables(after: 0.2)
         }
         forgetControls()
+        search.invalidateOCR()
+        if model.searching {
+            search.cancel()
+            model.searching = false
+        }
         reframing?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.model.phase == .targeting else { return }
+            guard let self, self.model.mode == .search else { return }
+            if self.model.phase == .typing, !self.model.searching {
+                return self.search.prepareOCR(self.model.scope)
+            }
+            guard self.model.phase == .targeting else { return }
             let shown = self.model.targets + (self.model.focus.map { [$0] } ?? [])
             self.search.reframe(shown.map(\.target)) { [weak self] frames in
                 guard let self, self.model.phase == .targeting else { return }
@@ -586,7 +593,9 @@ final class Controller {
         areas = []
         collecting += 1
         tap.capturing = false
+        reframing?.cancel()
         search.cancel()
+        search.invalidateOCR()
         model.searching = false
         model.phase = .leaving
         let work = DispatchWorkItem { [weak self] in

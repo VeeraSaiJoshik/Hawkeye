@@ -11,6 +11,38 @@ enum ScreenText {
         let displayID: CGDirectDisplayID
         let bounds: CGRect
         let image: CGImage
+        private let data: CFData?
+
+        init(displayID: CGDirectDisplayID, bounds: CGRect, image: CGImage) {
+            self.displayID = displayID
+            self.bounds = bounds
+            self.image = image
+            data = image.dataProvider?.data
+        }
+
+        /// Compare the visible pixels, excluding row padding. Include the capture geometry so
+        /// identical content on a moved or rescaled window can't reuse the old coordinates.
+        func fingerprint(in region: CGRect) -> Int? {
+            guard let data, let bytes = CFDataGetBytePtr(data), !bounds.isEmpty,
+                  image.bitsPerPixel > 0, image.bitsPerPixel % 8 == 0,
+                  CFDataGetLength(data) >= image.height * image.bytesPerRow else { return nil }
+            let pixels = region.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+                .applying(CGAffineTransform(scaleX: CGFloat(image.width) / bounds.width,
+                                            y: CGFloat(image.height) / bounds.height))
+                .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            guard !pixels.isEmpty else { return nil }
+            let stride = image.bitsPerPixel / 8
+            var hash = Hasher()
+            hash.combine(bounds)
+            hash.combine(image.width)
+            hash.combine(image.height)
+            hash.combine(pixels)
+            for y in Int(pixels.minY)..<Int(pixels.maxY) {
+                let row = bytes + y * image.bytesPerRow + Int(pixels.minX) * stride
+                hash.combine(bytes: UnsafeRawBufferPointer(start: row, count: Int(pixels.width) * stride))
+            }
+            return hash.finalize()
+        }
 
         /// Vision reports normalized rectangles with a bottom-left origin. AX uses global
         /// points with a top-left origin, even on a display to the left of the primary one.
@@ -32,9 +64,11 @@ enum ScreenText {
         }
     }
 
-    /// With a region (global, top-left origin), only that part of the screen is read.
-    static func find(_ query: String, windows: [Walker.Window], region: CGRect? = nil) async -> [Target] {
-        guard CGPreflightScreenCaptureAccess(),
+    /// A nil query warms the cache without hit-testing or constructing targets. On Return
+    /// capture again to detect even in-place changes (a new tab, animation or edited text).
+    static func find(_ query: String?, windows: [Walker.Window], region: CGRect? = nil,
+                     cache: OCRCache? = nil) async -> [Target] {
+        guard !Task.isCancelled, CGPreflightScreenCaptureAccess(),
               let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         else { return [] }
         // Leave Hawkeye's own bubble out of the picture.
@@ -46,7 +80,14 @@ enum ScreenText {
                 guard !area.isNull, area.width >= 8, area.height >= 8 else { continue }
                 group.addTask {
                     guard let frame = await capture(display, area: area, excluding: mine),
-                          let lines = frame.recognize() else { return [] }
+                          !Task.isCancelled else { return [] }
+                    let lines: [VNRecognizedText]?
+                    if let cache, let fingerprint = frame.fingerprint(in: area) {
+                        lines = await cache.lines(on: frame.displayID, fingerprint: fingerprint) { frame.recognize() }
+                    } else {
+                        lines = query == nil ? nil : frame.recognize()
+                    }
+                    guard let query, let lines else { return [] }
                     return matches(query, in: lines, bounds: area, windows: windows)
                 }
             }

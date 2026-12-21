@@ -99,6 +99,55 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
     }
 }
 
+@Suite struct OCRCacheTests {
+    @Test func unchangedFramesShareRecognitionEvenAcrossConcurrentQueries() async {
+        let cache = OCRCache()
+        await confirmation(expectedCount: 3) { scan in
+            async let first = cache.lines(on: 1, fingerprint: 10) { scan(); return [] }
+            async let second = cache.lines(on: 1, fingerprint: 10) { scan(); return [] }
+            _ = await (first, second)
+            _ = await cache.lines(on: 2, fingerprint: 10) { scan(); return [] }
+            _ = await cache.lines(on: 1, fingerprint: 10) { scan(); return [] }
+            _ = await cache.lines(on: 1, fingerprint: 11) { scan(); return [] }
+        }
+    }
+
+    @Test func failedRecognitionCanBeRetriedOnTheSamePixels() async {
+        let cache = OCRCache()
+        let failed = await cache.lines(on: 1, fingerprint: 42) { nil }
+        let retried = await cache.lines(on: 1, fingerprint: 42) { [] }
+        #expect(failed == nil)
+        #expect(retried?.isEmpty == true)
+    }
+
+    @Test func fingerprintsRespectScalePositionAndChangesWithinAWord() throws {
+        let bounds = CGRect(x: -40, y: 20, width: 32, height: 16)
+        let context = try #require(CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+                                             bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        func capture(_ area: CGRect) throws -> ScreenText.Frame {
+            let image = try #require(context.makeImage())
+            return ScreenText.Frame(displayID: 1, bounds: area, image: image)
+        }
+        context.setFillColor(gray: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 32))
+        let before = try capture(bounds)
+        let shifted = bounds.offsetBy(dx: 1, dy: 0)
+        let moved = try capture(shifted)
+        let fingerprint = try #require(before.fingerprint(in: bounds))
+        #expect(fingerprint != moved.fingerprint(in: shifted))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 50, y: 24, width: 4, height: 4))
+        let after = try capture(bounds)
+        #expect(fingerprint != after.fingerprint(in: bounds))
+        let word = CGRect(x: -16, y: 21, width: 6, height: 5)
+        #expect(before.fingerprint(in: word) != after.fingerprint(in: word))
+        let other = word.offsetBy(dx: -18, dy: 0)
+        #expect(before.fingerprint(in: other) == after.fingerprint(in: other))
+        #expect(before.fingerprint(in: .zero) == nil)
+    }
+}
+
 @Suite struct NavTests {
     /// A 3×3 grid of 40×20 buttons, 60 apart.
     private let grid = (0..<9).map { CGRect(x: 60 * ($0 % 3), y: 60 * ($0 / 3), width: 40, height: 20) }

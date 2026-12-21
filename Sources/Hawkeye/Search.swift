@@ -731,10 +731,43 @@ final class Search {
     private let queue = DispatchQueue(label: "Hawkeye.search", qos: .userInitiated)
     private var generation = 0
 
+    // Accessed on the main thread. Replacing the cache isolates a new session from
+    // detached Vision work that may still be finishing for the previous one.
+    private var cache = OCRCache()
+    private var warmup: Task<Void, Never>?
+    private var nextCheck: TimeInterval = 0
+
+    func invalidateOCR() {
+        warmup?.cancel()
+        warmup = nil
+        cache = OCRCache()
+        nextCheck = 0
+    }
+
+    /// Check on activation and at most twice a second as the user edits. Never poll an
+    /// idle window. Return always checks current pixels and can join the same Vision task.
+    func prepareOCR(_ scope: Scope) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard warmup == nil, now >= nextCheck else { return }
+        nextCheck = now + 0.5
+        warmup = Task.detached(priority: .userInitiated) { [weak self, cache] in
+            if !Task.isCancelled, Permissions.screenRecording {
+                let windows = scope == .window ? Walker(query: "").windows(scope) : []
+                let region = windows.count == 1 ? windows.first?.frame : nil
+                _ = await ScreenText.find(nil, windows: [], region: region, cache: cache)
+            }
+            await MainActor.run { [weak self] in
+                if !Task.isCancelled { self?.warmup = nil }
+            }
+        }
+    }
+
     func run(_ query: String, scope: Scope, found: @escaping ([Target]) -> Void, done: @escaping () -> Void) {
+        warmup?.cancel()
+        warmup = nil
         generation += 1
         let token = generation
-        queue.async { [weak self] in
+        queue.async { [weak self, cache] in
             let deliver = { (matches: [Target]) in
                 guard !matches.isEmpty else { return }
                 DispatchQueue.main.async { if self?.generation == token { found(matches) } }
@@ -748,7 +781,7 @@ final class Search {
             let ocr = DispatchGroup()
             ocr.enter()
             Task.detached {
-                var hits = await ScreenText.find(query, windows: windows, region: only?.frame)
+                var hits = await ScreenText.find(query, windows: windows, region: only?.frame, cache: cache)
                 if let only {
                     hits.removeAll { hit in
                         !(hit.window.map { CFEqual($0, only.element) } ?? false)
@@ -768,8 +801,15 @@ final class Search {
                 deliver(walker.scan(window))
             }
             if !menusDone, let front { deliver(walker.menuCommands(pid: front)) }
-            _ = ocr.wait(timeout: .now() + 5)
-            DispatchQueue.main.async { if self?.generation == token { done() } }
+            // Let a new query or a scroll refresh use the AX queue immediately. Only the
+            // first of completion and timeout can close this generation on the main queue.
+            let finish = { [weak self] in
+                guard let self, self.generation == token else { return }
+                self.generation += 1
+                done()
+            }
+            ocr.notify(queue: .main, execute: finish)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: finish)
         }
     }
 
