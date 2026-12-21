@@ -4,7 +4,7 @@ import ApplicationServices
 /// One pressable thing whose label matches the query.
 struct Target {
     /// `scroll`: a scrollable area picked with ⌥←/→, scrolled rather than pressed.
-    enum Kind { case control, menu, text, scroll }
+    enum Kind { case control, menu, text, scroll, window }
     /// Match order: words you can read on screen first, then icons known only by their
     /// accessibility label or tooltip, then commands hidden in the menu bar.
     enum Tier: Int, Comparable {
@@ -33,6 +33,8 @@ struct Target {
     var scroller: CGRect? = nil
     /// Evidence for rechecking OCR-only text before a coordinate click.
     var word: ScreenText.Word? = nil
+    /// Window navigation uses the exposed portion. The ring still outlines the whole window.
+    var exposed: CGRect? = nil
 }
 
 /// Picking a window's scrollable areas from candidate frames, kept free of Accessibility calls
@@ -849,6 +851,22 @@ final class Search {
                 return frame
             }
             DispatchQueue.main.async { done(frames) }
+        }
+    }
+
+    /// ⌘⇧Tab uses the same visibility rules as screen search. Keep individual windows
+    /// of one app separate and retain the AX reference so Return raises the exact one.
+    func visibleWindows(done: @escaping ([Target]) -> Void) {
+        queue.async {
+            let targets = Walker(query: "").windows(.screen).compactMap { window -> Target? in
+                guard Walker.attribute(window.element, "AXMinimized") as? Bool != true else { return nil }
+                let title = Walker.attribute(window.element, "AXTitle") as? String ?? ""
+                return Target(element: window.element, window: window.element, pid: window.pid,
+                              appName: window.appName, label: title.isEmpty ? window.appName : title,
+                              role: "AXWindow", frame: window.frame, rank: window.rank, quality: 0,
+                              kind: .window, detail: title.isEmpty ? "Window" : window.appName, exposed: window.exposed)
+            }
+            DispatchQueue.main.async { done(targets) }
         }
     }
 

@@ -61,9 +61,15 @@ starts a normal search, and a mouse click or a ⌘ shortcut closes Hawkeye.
   **Esc** goes back to choosing, and again closes. If only one area scrolls, it's locked straight
   away. ⌃⌘S again closes too.
 
-## ⌘Tab
+## ⌘⇧Tab and ⌘Tab
 
-Hawkeye replaces macOS's app switcher.
+**Press ⌘⇧Tab** to choose a visible window across apps and displays on the current Space.
+Release the keys and use **arrows** to move the ring between windows in their desktop positions.
+**Return** brings the selection forward and opens Hawkeye search in that window. **Esc** cancels.
+A partially covered window is eligible, even if only a narrow strip is visible. Minimized and
+fully covered windows are excluded.
+
+With **Replace ⌘Tab** enabled, Hawkeye also replaces macOS's app switcher.
 
 - **Hold ⌘ and press Tab**: a grid of your apps, most recently used first, with the previous app
   selected. **Tab** / **⇧Tab**, **⌘\`** or the **arrow keys** move; **release ⌘** to switch; **Esc**
@@ -72,7 +78,8 @@ Hawkeye replaces macOS's app switcher.
   thumbnails (minimized ones included). **Arrow keys** pick, **Return** (or Space) opens the
   window, **Esc** keeps the front one. A click, or typing anything else, closes the grid and goes
   to the app as usual. An app whose only window is minimized gets it back.
-- **Replace ⌘Tab** in the menu bar icon turns this off and gives you macOS's switcher back.
+- Once the app grid is open, **⇧Tab** still steps backward. Turning off **Replace ⌘Tab** in
+  the menu bar gives both shortcuts back to macOS.
 
 macOS's own ⌘Tab is turned off only while Hawkeye's runs (it needs Accessibility). It comes back
 whenever Hawkeye stops, even by Force Quit: a small watcher process (a second `Hawkeye` in
@@ -120,6 +127,7 @@ swift test                                  # double-tap detector, matching, OCR
 .build/debug/Hawkeye --dump save            # print matches from windows, menus and OCR, no UI
 .build/debug/Hawkeye --dump save --window   # ...only in the front window, as the ⌘ double tap does
 .build/debug/Hawkeye --controls [app]       # list the clickable elements of a window (default: front app)
+.build/debug/Hawkeye --nav-demo windows,right       # preview ⌘⇧Tab without focusing a window
 .build/debug/Hawkeye --nav-demo click,down,right    # the triple tap mode, without the keyboard
 .build/debug/Hawkeye --nav-demo scroll,left,return  # the ⌃⌘S mode; also find:<word>, near-down (⌘⇧↓), esc
 .build/debug/Hawkeye --areas [app]          # list the scrollable areas of a window
@@ -180,6 +188,10 @@ swift test                                  # double-tap detector, matching, OCR
   Hawkeye brings the app forward and checks the word's pixels again before clicking. If verification
   fails, the query stays available for another Return.
 
+- **⌘⇧Tab** (`Controller.swift`, `Search.swift`): the picker keeps one AX reference per visible
+  window. Arrow navigation uses the largest uncovered piece of each window, while the ring shows
+  the full frame. After Return, Hawkeye checks the frontmost app and its focused AX window before
+  starting window search. If focus fails, the picker refreshes.
 - **⌘Tab** (`Switcher.swift`): macOS's switcher is symbolic hot keys 1 and 2 (⌘Tab, ⌘⇧Tab),
   turned off with the private `CGSSetSymbolicHotKeyEnabled`, as app switchers like AltTab do, so
   ⌘Tab reaches the event tap. Apps are ordered by last activation (seeded from window z-order).

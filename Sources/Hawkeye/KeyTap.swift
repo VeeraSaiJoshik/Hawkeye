@@ -13,11 +13,11 @@ enum KeyCommand: Equatable {
     case area(Int), escape, widen
 }
 
-/// Keys for Hawkeye's ⌘Tab switcher. `start`: ⌘Tab (reversed with ⇧). `step`: Tab or ⇧Tab
+/// Keys for Hawkeye's ⌘Tab switcher. `start`: ⌘Tab. `step`: Tab or ⇧Tab
 /// again. `commit`: ⌘ released (apps) or Return (windows). `cancel`: Esc, a click, or (in the
 /// window grid) any other key, which then goes on to the app.
 enum SwitchKey: Equatable {
-    case start(reverse: Bool), step(Int), arrow(Nav.Direction), commit, cancel
+    case start, step(Int), arrow(Nav.Direction), commit, cancel
 }
 
 private func tapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType,
@@ -42,6 +42,7 @@ final class KeyTap {
     /// True while something is highlighted, so plain arrow keys move between the highlights
     /// instead of reaching the app.
     var takesArrows: () -> Bool = { false }
+    var choosingWindow: () -> Bool = { false }
     /// True while Hawkeye mode owns the keyboard.
     var capturing = false
 
@@ -113,7 +114,7 @@ final class KeyTap {
         }
     }
 
-    fileprivate func receive(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+    func receive(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(event)
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
@@ -193,9 +194,16 @@ final class KeyTap {
             eaten.insert(code)
             if switching == .apps {
                 onSwitch(.step(shift ? -1 : 1))
+            } else if shift {
+                // ⇧Tab reverses an existing app grid. From the desktop, ⌘⇧Tab
+                // opens a spatial picker that remains active after ⌘ is released.
+                if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                    if switching == .windows { onSwitch(.cancel) }
+                    onEnter(.windows)
+                }
             } else {
                 if capturing { onCommand(.cancel) } // ⌘Tab leaves Hawkeye mode for the switcher
-                onSwitch(.start(reverse: shift))
+                onSwitch(.start)
             }
             return true
         }
@@ -229,6 +237,21 @@ final class KeyTap {
         let shift = event.flags.contains(.maskShift)
         let option = event.flags.contains(.maskAlternate)
         let directions: [Int: Nav.Direction] = [123: .left, 124: .right, 125: .down, 126: .up]
+        if choosingWindow() {
+            // The shortcut modifiers may still be down when the first arrow arrives.
+            if let direction = directions[code] {
+                eaten.insert(code)
+                onCommand(.move(direction))
+                return nil
+            }
+            if code == 36 || code == 76 || code == 53 {
+                eaten.insert(code)
+                if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                    onCommand(code == 53 ? .escape : .submit)
+                }
+                return nil
+            }
+        }
         if event.flags.contains(.maskCommand) {
             if shift, let direction = directions[code] {
                 eaten.insert(code)

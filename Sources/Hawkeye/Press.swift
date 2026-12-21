@@ -15,8 +15,8 @@ enum Presser {
             case .control:
                 bringForward(target, raise: true)
                 perform(target)
-            case .scroll, .text:
-                break // scroll areas use wheel events, OCR coordinates require pressText
+            case .scroll, .text, .window:
+                break // areas, OCR words and desktop windows have dedicated actions
             }
         }
     }
@@ -37,6 +37,26 @@ enum Presser {
               NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid else { return false }
         queue.async { click(center) }
         return true
+    }
+
+    /// Raising and activating are asynchronous from the window server's perspective.
+    /// Wait for AX to report the exact window, including when switching within one app.
+    /// Called off the main thread so a slow app cannot block the keyboard tap.
+    static func focusWindow(_ target: Target) async -> Bool {
+        guard let window = target.window, !Task.isCancelled, Walker.frame(window) != nil,
+              Walker.attribute(window, "AXMinimized") as? Bool != true else { return false }
+        bringForward(target, raise: true)
+        let app = AXUIElementCreateApplication(target.pid)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+        repeat {
+            guard !Task.isCancelled else { return false }
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+               let focused = Walker.element(Walker.attribute(app, "AXFocusedWindow")),
+               CFEqual(focused, window) { return true }
+            try? await Task.sleep(for: .milliseconds(25))
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
     }
 
     private static func bringForward(_ target: Target, raise: Bool) {

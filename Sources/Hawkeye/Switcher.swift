@@ -188,7 +188,7 @@ final class Switcher: @unchecked Sendable {
 
     func handle(_ key: SwitchKey) {
         switch (tap.switching, key) {
-        case (_, .start(let reverse)): start(reverse: reverse)
+        case (_, .start): start()
         case (.apps, .step(let offset)): select((model.selected + offset + apps.count) % max(apps.count, 1))
         case (.windows, .step(let offset)): select((model.selected + offset + windows.count) % max(windows.count, 1))
         case (.apps, .arrow(let direction)), (.windows, .arrow(let direction)):
@@ -202,7 +202,7 @@ final class Switcher: @unchecked Sendable {
 
     // MARK: Apps
 
-    private func start(reverse: Bool) {
+    private func start() {
         generation += 1
         apps = order.apps()
         guard !apps.isEmpty else { return hide() }
@@ -212,7 +212,7 @@ final class Switcher: @unchecked Sendable {
             Tile(id: i, title: app.localizedName ?? "App", subtitle: app.isHidden ? "Hidden" : nil, icon: app.icon)
         }
         model.columns = GridNav.columns(count: apps.count, windows: false)
-        model.selected = apps.count > 1 ? (reverse ? apps.count - 1 : 1) : 0
+        model.selected = apps.count > 1 ? 1 : 0
         // A quick ⌘Tab switches without the grid flashing up; holding ⌘ shows it.
         showing?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.show() }

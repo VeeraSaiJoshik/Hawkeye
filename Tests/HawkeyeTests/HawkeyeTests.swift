@@ -247,6 +247,46 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct SwitcherGridTests {
+    @Test func shiftCommandTabPicksWindowsButReversesAnOpenAppGrid() throws {
+        let tap = KeyTap()
+        var switches: [SwitchKey] = []
+        var entries: [Model.Mode] = []
+        tap.onSwitch = { switches.append($0) }
+        tap.onEnter = { entries.append($0) }
+        let tab = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: true))
+        tab.flags = [.maskCommand, .maskShift]
+        #expect(tap.receive(.keyDown, tab) != nil) // replacement disabled
+        tap.takesCommandTab = true
+        #expect(tap.receive(.keyDown, tab) == nil)
+        tab.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        _ = tap.receive(.keyDown, tab)
+        tab.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        tap.switching = .apps
+        _ = tap.receive(.keyDown, tab)
+        tap.switching = .off
+        tab.flags = .maskCommand
+        _ = tap.receive(.keyDown, tab)
+        #expect(entries == [.windows])
+        #expect(switches == [.step(-1), .start])
+    }
+
+    @Test func windowPickerAcceptsHeldModifiersAndWaitsForReturn() throws {
+        let tap = KeyTap()
+        tap.capturing = true
+        tap.choosingWindow = { true }
+        var commands: [KeyCommand] = []
+        tap.onCommand = { commands.append($0) }
+        let right = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 124, keyDown: true))
+        right.flags = [.maskCommand, .maskShift]
+        #expect(tap.receive(.keyDown, right) == nil)
+        right.flags = []
+        _ = tap.receive(.flagsChanged, right)
+        #expect(commands == [.move(.right)])
+        let enter = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true))
+        #expect(tap.receive(.keyDown, enter) == nil)
+        #expect(commands == [.move(.right), .submit])
+    }
+
     @Test func arrowsWrapSidewaysAndStopAtTopAndBottom() {
         // 7 tiles in rows of 3:  0 1 2 / 3 4 5 / 6
         #expect(GridNav.move(2, count: 7, columns: 3, .right) == 3)

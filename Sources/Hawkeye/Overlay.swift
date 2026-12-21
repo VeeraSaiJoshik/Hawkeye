@@ -7,6 +7,8 @@ struct Shown: Identifiable {
     let id: Int
     var target: Target
     let rect: CGRect
+    /// Keep the window's chip and the next query on the display showing its exposed area.
+    let windowAnchor: CGPoint?
     var icon: NSImage? { NSRunningApplication(processIdentifier: target.pid)?.icon }
 
     init(id: Int, target: Target) {
@@ -14,6 +16,7 @@ struct Shown: Identifiable {
         self.target = target
         // Accessibility frames are top-left based on the primary display.
         let primary = NSScreen.screens.first?.frame.maxY ?? 0
+        windowAnchor = target.exposed.map { CGPoint(x: $0.midX, y: primary - $0.midY) }
         rect = CGRect(x: target.frame.minX, y: primary - target.frame.maxY,
                       width: target.frame.width, height: target.frame.height)
     }
@@ -23,8 +26,8 @@ struct Shown: Identifiable {
 final class Model {
     enum Phase { case hidden, emerging, typing, targeting, pressing, leaving }
     /// What the highlights are: matches for a query, or every clickable element of the
-    /// window (triple tap of ⌘), or every scrollable area of it (⌃⌘S).
-    enum Mode { case search, click, scroll }
+    /// window (triple tap of ⌘), its scrollable areas (⌃⌘S) or visible windows (⌘⇧Tab).
+    enum Mode { case search, click, scroll, windows }
 
     var phase: Phase = .hidden
     /// What the search covers: the window being worked in, or the whole screen.
@@ -37,6 +40,7 @@ final class Model {
     var placeholder: String {
         switch mode {
         case .search: return scope == .window ? "Find in this window" : "Find anywhere on screen"
+        case .windows: return "Choose a window to search"
         case .click: return "Move with the arrow keys"
         case .scroll: return locked ? "Scroll with the arrow keys" : "Choose an area to scroll"
         }
@@ -44,6 +48,7 @@ final class Model {
     var symbol: String {
         switch mode {
         case .search: return scope == .window ? "macwindow" : "scope"
+        case .windows: return "macwindow.on.rectangle"
         case .click: return "cursorarrow.rays"
         case .scroll: return "arrow.up.and.down"
         }
@@ -89,7 +94,7 @@ final class Model {
     var highlight: CGRect? {
         guard let current else { return nil }
         // A scrollable area can fill the screen: its box sits just inside its edge.
-        if current.target.kind == .scroll {
+        if current.target.kind == .scroll || current.target.kind == .window {
             return phase == .targeting || phase == .pressing ? current.rect.insetBy(dx: 3, dy: 3) : nil
         }
         switch phase {
@@ -199,7 +204,7 @@ final class Model {
         guard let current else { return nil }
         if links == nil {
             let placed = targets.indices.filter { targets[$0].target.kind != .menu }
-            links = (placed, Nav.links(placed.map { targets[$0].target.frame }))
+            links = (placed, Nav.links(placed.map { targets[$0].target.exposed ?? targets[$0].target.frame }))
         }
         guard let links else { return nil }
         if focus == nil, let i = links.indices.firstIndex(of: selected) {
@@ -316,7 +321,10 @@ struct ScreenOverlay: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            if model.phase == .targeting && model.mode == .click {
+            if model.phase == .targeting && model.mode == .windows {
+                // Overlapping windows should not accumulate opaque fills.
+                Marks(rects: model.targets.map { local($0.rect).insetBy(dx: 5, dy: 5) })
+            } else if model.phase == .targeting && model.mode == .click {
                 // There can be hundreds: drawn in one go, and fainter than matches.
                 Marks(rects: model.targets.map { local($0.rect) })
                     .transition(.opacity)
@@ -331,10 +339,11 @@ struct ScreenOverlay: View {
                 Highlight(rect: local(box), pressing: model.phase == .pressing)
                     .id(current.id)
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
-                if model.phase == .targeting {
+                if model.phase == .targeting, current.windowAnchor.map({ screen.contains($0) }) ?? true {
+                    let inside = current.target.kind == .scroll || model.mode == .windows
                     Chip(model: model, shown: current)
                         .fixedSize()
-                        .position(chipCenter(for: local(box), inside: current.target.kind == .scroll))
+                        .position(chipCenter(for: local(box), inside: inside))
                         .id(current.id)
                         .transition(.opacity)
                 }
@@ -349,8 +358,8 @@ struct ScreenOverlay: View {
 
     private func chipCenter(for rect: CGRect, inside: Bool) -> CGPoint {
         let x = min(max(rect.midX, 260), screen.width - 260)
-        // A scrollable area's label goes inside its bottom edge; it may have no room outside.
-        if inside { return CGPoint(x: x, y: min(rect.maxY, screen.height) - 34) }
+        // Keep window and scroll-area labels inside the display even for a thin visible edge.
+        if inside { return CGPoint(x: x, y: max(34, min(rect.maxY, screen.height) - 34)) }
         let below = rect.maxY + 26
         let y = below + 20 < screen.height ? below : rect.minY - 26
         return CGPoint(x: x, y: y)
@@ -514,6 +523,7 @@ private struct Chip: View {
     }
 
     private var hint: String {
+        if model.mode == .windows { return "← ↑ ↓ → choose  ↩ search  esc" }
         if model.mode == .scroll { return model.locked ? "← ↑ ↓ → scroll  esc" : "← ↑ ↓ → choose  ↩ scroll  esc" }
         if model.mode == .click { return "← ↑ ↓ → move  ↩ click  esc" }
         if shown.target.kind == .scroll { return "⌥← →  ↑ ↓ scroll  esc" }

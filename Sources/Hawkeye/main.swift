@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hint.isEnabled = false
         let wide = menu.addItem(withTitle: "Hold ⌘, or esc esc: whole screen", action: nil, keyEquivalent: "")
         wide.isEnabled = false
-        for title in ["Triple tap ⌘: arrow through clickable elements", "⌃⌘S: arrow through scrollable areas"] {
+        for title in ["⌘⇧Tab: choose a visible window to search", "Triple tap ⌘: arrow through clickable elements", "⌃⌘S: arrow through scrollable areas"] {
             menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
         }
         menu.addItem(.separator())
@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if stage == "windows", let front = NSWorkspace.shared.frontmostApplication {
                     self.switcher.offerWindows(of: front)
                 } else {
-                    self.switcher.handle(.start(reverse: false))
+                    self.switcher.handle(.start)
                     self.switcher.handle(.step(1))
                 }
             }
@@ -115,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private static let demoModes: [String: Model.Mode] = ["scroll": .scroll, "click": .click]
+    private static let demoModes: [String: Model.Mode] = ["scroll": .scroll, "click": .click, "windows": .windows]
 
     private func startWhenTrusted() {
         if AXIsProcessTrusted() && controller.tap.start() { return applyCommandTab() }
@@ -134,7 +134,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let on = wantsCommandTab && controller.tap.running && !secureInput
         _ = switcher
         controller.tap.takesCommandTab = on
-        if on { SystemSwitcher.replace() } else { SystemSwitcher.restore() }
+        if on {
+            SystemSwitcher.replace()
+        } else {
+            if controller.isOpen && controller.model.mode == .windows { controller.close() }
+            SystemSwitcher.restore()
+        }
         guard secureWatch == nil, controller.tap.running else { return }
         secureWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }

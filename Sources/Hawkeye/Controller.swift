@@ -14,6 +14,8 @@ final class Controller {
     private let search = Search()
     private var closing: DispatchWorkItem?
     private var textPress: Task<Void, Never>?
+    private var windowFocus: Task<Void, Never>?
+    private var pendingArrows: [Nav.Direction] = []
     /// Every visible control of the window the arrows are moving in, fetched on the first arrow.
     private var navWindow: AXUIElement?
     private var navItems: [Target] = []
@@ -33,6 +35,7 @@ final class Controller {
         tap.onActivate = { [weak self] scope in self?.activate(scope) }
         tap.onCommand = { [weak self] command in self?.handle(command) }
         tap.onEnter = { [weak self] mode in self?.enter(mode) }
+        tap.choosingWindow = { [weak self] in self?.model.mode == .windows }
         tap.takesArrows = { [weak self] in
             guard let self else { return false }
             return self.model.phase == .targeting || self.model.mode != .search
@@ -111,8 +114,7 @@ final class Controller {
         DispatchQueue.global(qos: .userInitiated).async { Walker.wake() }
     }
 
-    /// ⌃⌘S or a triple tap of ⌘: highlight every scrollable area, or every clickable element, of
-    /// the window being worked in. ⌃⌘S again closes.
+    /// Enter a keyboard navigation mode. Repeating its shortcut closes the overlay.
     func enter(_ mode: Model.Mode) {
         guard Permissions.accessibility else { return }
         if isOpen && model.mode == mode { return close() }
@@ -124,10 +126,12 @@ final class Controller {
             open(.window, mode: mode)
         }
         model.query = ""
+        model.notice = nil
         model.message = nil
         model.locked = false
         model.mode = mode
         model.searching = true
+        if mode == .windows { return collectWindows() }
         if mode == .click {
             collectClickables()
             // An app that just started building its accessibility tree can answer in part at first.
@@ -139,6 +143,59 @@ final class Controller {
             guard let self, self.collecting == token, self.isOpen, self.model.mode == .scroll else { return }
             self.model.searching = false
             self.showAreas(found)
+        }
+    }
+
+    /// ⌘⇧Tab outlines windows in place. Other apps keep focus until Return.
+    private func collectWindows() {
+        collecting += 1
+        let token = collecting
+        search.visibleWindows { [weak self] windows in
+            guard let self, self.collecting == token, self.isOpen, self.model.mode == .windows else { return }
+            self.model.searching = false
+            guard !windows.isEmpty else {
+                self.model.notice = "No visible windows"
+                self.model.shakes += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                    if self?.collecting == token { self?.close() }
+                }
+                return
+            }
+            self.model.show(windows, selecting: 0)
+            self.model.phase = .targeting
+            for direction in self.pendingArrows { self.move(direction) }
+            self.pendingArrows.removeAll()
+        }
+    }
+
+    private func chooseWindow() {
+        guard let shown = model.current, shown.target.kind == .window else { return }
+        model.phase = .pressing
+        model.searching = true
+        windowFocus = Task { @MainActor [weak self] in
+            let focused = await Presser.focusWindow(shown.target)
+            guard let self, !Task.isCancelled, self.model.phase == .pressing,
+                  self.model.current?.id == shown.id else { return }
+            self.windowFocus = nil
+            self.model.searching = false
+            guard focused else {
+                // A window may have closed or refused focus since the picker was opened.
+                self.model.clearResults()
+                self.model.query = ""
+                self.model.phase = .typing
+                self.model.message = "Window unavailable"
+                self.model.shakes += 1
+                self.model.searching = true
+                return self.collectWindows()
+            }
+            let query = self.model.query
+            let screen = shown.windowAnchor.flatMap { point in NSScreen.screens.first { $0.frame.contains(point) } }
+            self.model.begin(on: screen ?? NSScreen.main ?? NSScreen.screens[0])
+            self.model.scope = .window
+            self.model.phase = .typing
+            self.model.query = query
+            self.search.prepareOCR(.window)
+            self.askForScreenRecording()
         }
     }
 
@@ -253,6 +310,7 @@ final class Controller {
 
     /// Drop the results and go back to the query bar.
     private func clearSearch() {
+        cancelWindowSelection()
         cancelTextPress()
         search.cancel()
         collecting += 1
@@ -264,7 +322,27 @@ final class Controller {
         model.phase = .typing
     }
 
+    private func cancelWindowSelection() {
+        windowFocus?.cancel()
+        windowFocus = nil
+        pendingArrows.removeAll()
+    }
+
     func handle(_ command: KeyCommand) {
+        if model.mode == .windows {
+            switch command {
+            case .escape, .cancel: close()
+            case .move(let direction):
+                if model.phase == .targeting { move(direction) }
+                else if model.searching && model.phase != .pressing { pendingArrows.append(direction) }
+            case .submit where model.phase == .targeting: chooseWindow()
+            case .type(let text) where model.phase == .pressing: model.query += text
+            case .backspace where model.phase == .pressing:
+                if !model.query.isEmpty { model.query.removeLast() }
+            default: break
+            }
+            return
+        }
         switch (model.phase, command) {
         case (.typing, .type), (.emerging, .type), (.typing, .backspace), (.typing, .clear),
              (.targeting, .backspace), (.targeting, .clear), (.targeting, .type):
@@ -628,6 +706,7 @@ final class Controller {
         areas = []
         collecting += 1
         tap.capturing = false
+        cancelWindowSelection()
         cancelTextPress()
         reframing?.cancel()
         search.cancel()
