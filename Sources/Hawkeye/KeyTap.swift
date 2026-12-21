@@ -36,7 +36,8 @@ final class KeyTap {
 
     var onActivate: (Search.Scope) -> Void = { _ in }
     var onCommand: (KeyCommand) -> Void = { _ in }
-    /// ⌃⌘S: highlight the scrollable areas, whether or not Hawkeye is open.
+    /// ⌃⌘S (scrollable areas) or a triple tap of ⌘ (clickable elements), whether or not Hawkeye is
+    /// open. The triple tap's first two taps have already opened it.
     var onEnter: (Model.Mode) -> Void = { _ in }
     /// True while something is highlighted, so plain arrow keys move between the highlights
     /// instead of reaching the app.
@@ -106,7 +107,7 @@ final class KeyTap {
         let input = DoubleTap.Input.modifiers(command: now.command, others: now.others,
                                               time: ProcessInfo.processInfo.systemUptime)
         switch doubleTap.handle(input) {
-        case .doubleTap: onActivate(.window)
+        case .doubleTap, .tripleTap: onActivate(.window)
         case .longHold: onActivate(.screen)
         case nil: break
         }
@@ -128,6 +129,7 @@ final class KeyTap {
                                                   time: ProcessInfo.processInfo.systemUptime)
             switch doubleTap.handle(input) {
             case .doubleTap: if capturing { onCommand(.cancel) } else { onActivate(.window) } // again to close
+            case .tripleTap: onEnter(.click)
             case .longHold: if capturing { onCommand(.widen) } else { onActivate(.screen) }
             case nil: break
             }

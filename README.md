@@ -46,6 +46,21 @@ Press any button on screen from the keyboard.
    command. Hawkeye stays open, chaining commands, until **Esc** (or another double tap of ⌘).
    A mouse click or a ⌘ shortcut also closes it. **Delete** or typing goes back to the query.
 
+## Arrow keys: click anything, scroll anything
+
+Two modes need no search. Both cover the window you're working in, and in both, typing a letter
+starts a normal search, and a mouse click or a ⌘ shortcut closes Hawkeye.
+
+- **Triple tap ⌘**: every clickable element gets a thin outline. **Arrow keys** move the ring,
+  **Return** clicks, **Esc** closes. It stays open after a click and looks again at what changed,
+  except after a text field or a pop-up menu, where the keys go to the app.
+  - ↑/↓ at the edge of a page or list scroll it and carry on with what comes into view.
+  - The ring starts on the focused control, else nearest the mouse pointer.
+- **⌃⌘S**: every scrollable area is highlighted. **Arrow keys** choose one, **Return** locks onto
+  it, and then the **arrow keys** scroll it (and so does the trackpad: the pointer moves in).
+  **Esc** goes back to choosing, and again closes. If only one area scrolls, it's locked straight
+  away. ⌃⌘S again closes too.
+
 ## ⌘Tab
 
 Hawkeye replaces macOS's app switcher.
@@ -104,9 +119,10 @@ Developer tools:
 swift test                                  # double-tap detector, matching, OCR words, shortcuts
 .build/debug/Hawkeye --dump save            # print matches from windows, menus and OCR, no UI
 .build/debug/Hawkeye --dump save --window   # ...only in the front window, as the ⌘ double tap does
-.build/debug/Hawkeye --controls             # list what ⌘⇧ arrows can reach in the front window
-.build/debug/Hawkeye --nav-demo down,right  # open and move with ⌘⇧ arrows, without the keyboard
-.build/debug/Hawkeye --areas                # list the scrollable areas ⌥←/→ cycles through
+.build/debug/Hawkeye --controls [app]       # list the clickable elements of a window (default: front app)
+.build/debug/Hawkeye --nav-demo click,down,right    # the triple tap mode, without the keyboard
+.build/debug/Hawkeye --nav-demo scroll,left,return  # the ⌃⌘S mode; also find:<word>, near-down (⌘⇧↓), esc
+.build/debug/Hawkeye --areas [app]          # list the scrollable areas of a window
 .build/debug/Hawkeye --nav-demo area+,area+ # select areas as ⌥→ would, without the keyboard
 .build/debug/Hawkeye --switcher-demo apps   # show the ⌘Tab app grid for 4 s, switching nothing
 .build/debug/Hawkeye --switcher-demo windows # show the front app's window grid, raising nothing
@@ -121,7 +137,8 @@ swift test                                  # double-tap detector, matching, OCR
   Hawkeye on the focused window. One bare press held 1–3 s opens it on the whole screen; it
   fires on release, so holding ⌘ before a shortcut or ⌘Tab never opens it. After Esc closes a
   window search, the tap takes a second Esc for 0.35 s (the app never sees it) to widen. A press used in a shortcut (⌘C), combined with ⇧ ⌃ ⌥, or separated by typing or a
-  click doesn't count. ⌘ events always pass through, so apps see nothing unusual.
+  click doesn't count. A third tap within 0.4 s of the second makes it a triple tap: the double
+  tap never waits for it, so the bubble opens at once and then switches mode. ⌘ events always pass through, so apps see nothing unusual.
 - **Capture**: while Hawkeye is open, the tap takes every key and builds the query itself.
   The overlay never takes focus, so the app you were using stays frontmost.
 - **Search** (`Search.swift`): walks the Accessibility tree of each on-screen window, ordered by
@@ -144,9 +161,14 @@ swift test                                  # double-tap detector, matching, OCR
 - **Arrows between matches** (`Nav.links`): the same pick, worked out for every match at once.
   Position alone leaves some items unreachable in crowded layouts, so any that were skipped are
   spliced in next to their nearest neighbour, and groups with no way out get one.
+- **Clickable elements** (`Walker.controls`): known control roles and list rows, plus anything
+  that says it can be pressed or opened (`AXPress`, `AXOpen`): chats in Messages, icons in
+  Finder, web elements with a click handler. Page-sized ones are left out, as web apps often put
+  a click handler on the whole page.
 - **Scrollable areas** (`Panes` and `Walker.scrollAreas` in `Search.swift`): native
   `AXScrollArea`s, web pages and frames (`AXWebArea`), and, inside web pages, boxes laid out
-  side by side as columns (Chromium doesn't say which of its boxes scroll). A box that only
+  side by side as columns (Chromium doesn't say which of its boxes scroll), and in Catalyst apps
+  groups that offer `AXScroll…ByPage` actions. A box that only
   wraps another, or is mostly split into areas, gives way to them. The arrow keys post small pixel
   scroll-wheel steps at the area, marked so the tap lets them through.
 - **Press** (`Press.swift`): menu commands get `AXPress` without opening the menu; controls are
@@ -182,4 +204,7 @@ swift test                                  # double-tap detector, matching, OCR
 - The window grid lists windows on the current Space only (and minimized ones); windows on
   other Spaces or behind a full-screen app aren't shown. ⌘Tab's app grid lists every app.
 - ⌘Tab replacement uses private macOS calls, which a future macOS could change.
+- ⌃⌘S is Show/Hide Sidebar in some apps (Finder, Mail, Notes, OrbStack, cmux). While Hawkeye
+  runs it takes the shortcut; the View menu command still works.
+- Sliders and steppers aren't in the clickable elements: clicking their middle would change them.
 - Labels are read locally to find matches and are never stored or sent anywhere.

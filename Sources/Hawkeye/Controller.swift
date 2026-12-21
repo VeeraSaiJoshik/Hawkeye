@@ -5,7 +5,8 @@ import ApplicationServices
 /// arrow to any nearby control) → Return presses, then the bubble returns for the next command until Esc.
 /// The double tap searches the window being worked in; a long hold of ⌘, or Esc twice, the
 /// whole screen. ⌃⌘S highlights the window's scrollable areas instead: arrows choose one, Return
-/// locks onto it, and then the arrows scroll it.
+/// locks onto it, and then the arrows scroll it. A triple tap of ⌘ highlights every clickable
+/// element: arrows move, Return clicks, and it stays open for the next one.
 final class Controller {
     let tap = KeyTap()
     let model = Model()
@@ -21,8 +22,11 @@ final class Controller {
     /// (they don't move when their content does); dropped on a press, a search or closing.
     private var areas: [Target] = []
     private var areasLoading = false
-    /// Counts requests for a window's scrollable areas, so a late answer is dropped.
+    /// Counts requests for a window's scrollable areas or clickable elements, so a late answer is dropped.
     private var collecting = 0
+    private var refreshing: DispatchWorkItem?
+    /// True while an arrow key at the edge of the page scrolls it to find more.
+    private var reaching = false
 
     init() {
         tap.onActivate = { [weak self] scope in self?.activate(scope) }
@@ -104,7 +108,8 @@ final class Controller {
         DispatchQueue.global(qos: .userInitiated).async { Walker.wake() }
     }
 
-    /// ⌃⌘S: highlight every scrollable area of the window being worked in. Again to close.
+    /// ⌃⌘S or a triple tap of ⌘: highlight every scrollable area, or every clickable element, of
+    /// the window being worked in. ⌃⌘S again closes.
     func enter(_ mode: Model.Mode) {
         guard Permissions.accessibility else { return }
         if isOpen && model.mode == mode { return close() }
@@ -119,6 +124,11 @@ final class Controller {
         model.locked = false
         model.mode = mode
         model.searching = true
+        if mode == .click {
+            collectClickables()
+            // An app that just started building its accessibility tree can answer in part at first.
+            return refreshClickables(after: 1)
+        }
         collecting += 1
         let token = collecting
         search.scrollAreas { [weak self] _, found in
@@ -146,6 +156,88 @@ final class Controller {
         }, selecting: start)
         model.phase = .targeting
         if found.count == 1 { lockArea() } // nothing to choose between
+    }
+
+    /// Highlight every clickable element. The ring stays on `current` if it is still there, else
+    /// goes to what is nearest to it; at first, to the focused control or the mouse pointer.
+    private func collectClickables(keeping current: Target? = nil) {
+        collecting += 1
+        let token = collecting
+        search.frontControls { [weak self] _, bounds, focused, items in
+            guard let self, self.collecting == token, self.isOpen, self.model.mode == .click else { return }
+            self.model.searching = false
+            guard !items.isEmpty else {
+                self.model.clearResults()
+                self.model.phase = .typing
+                self.model.message = "Nothing to click here"
+                self.model.shakes += 1
+                return
+            }
+            self.model.message = nil
+            let mouse = CGEvent(source: nil)?.location ?? .zero
+            let pointer = CGRect(origin: bounds.contains(mouse) ? mouse : CGPoint(x: bounds.midX, y: bounds.midY), size: .zero)
+            let same = current?.element.flatMap { element in
+                items.firstIndex { $0.element.map { CFEqual($0, element) } ?? false }
+            }
+            self.model.show(items, selecting: same ?? Self.nearest(to: current?.frame ?? focused ?? pointer, among: items))
+            self.model.phase = .targeting
+        }
+    }
+
+    private static func nearest(to frame: CGRect, among items: [Target]) -> Int {
+        items.indices.min { a, b in
+            hypot(items[a].frame.midX - frame.midX, items[a].frame.midY - frame.midY)
+                < hypot(items[b].frame.midX - frame.midX, items[b].frame.midY - frame.midY)
+        } ?? 0
+    }
+
+    /// Look again shortly: the page scrolled, or a click may have changed what is there.
+    private func refreshClickables(after delay: TimeInterval) {
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isOpen, self.model.mode == .click, !self.reaching else { return }
+            self.collectClickables(keeping: self.model.current?.target)
+        }
+        refreshing?.cancel()
+        refreshing = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// ↑/↓ among the clickable elements, where the next one that way would leave the scrolling page
+    /// or list (or there is none): scroll it half a page first, and go on to what comes into view.
+    /// If it was already at its end, go to `next`.
+    private func reach(_ direction: Nav.Direction, else next: Int?) {
+        guard let current = model.current?.target, let element = current.element else { return }
+        reaching = true
+        let saved = CGEvent(source: nil)?.location
+        let distance = (current.scroller?.height ?? 800) / 2 * (direction == .down ? -1 : 1)
+        let visible = current.scroller.map { $0.intersection(current.frame) } ?? current.frame
+        let spot = visible.isNull ? current.frame : visible
+        // Scrolling goes to what is under the pointer; it is put back afterwards.
+        CGWarpMouseCursorPosition(CGPoint(x: spot.midX, y: spot.midY))
+        CGAssociateMouseAndMouseCursorPosition(1)
+        wheel(at: CGPoint(x: spot.midX, y: spot.midY), by: Int32(distance / 8), sideways: false, times: 8)
+        collecting += 1
+        let token = collecting
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.search.frontControls(following: element) { [weak self] _, _, frame, items in
+                guard let self else { return }
+                self.reaching = false
+                if let saved {
+                    CGWarpMouseCursorPosition(saved)
+                    CGAssociateMouseAndMouseCursorPosition(1)
+                }
+                guard self.collecting == token, self.model.mode == .click, self.model.phase == .targeting else { return }
+                if let frame, abs(frame.minY - current.frame.minY) < 2 {
+                    if let next { self.model.select(next) } else { self.model.shakes += 1 }
+                    return
+                }
+                guard !items.isEmpty else { return }
+                // A list may recycle a row that scrolled out: then go by how far it scrolled.
+                let from = frame ?? current.frame.offsetBy(dx: 0, dy: distance)
+                self.model.show(items, selecting: Nav.pick(from: from, direction, among: items.map(\.frame))
+                    ?? Self.nearest(to: from, among: items))
+            }
+        }
     }
 
     /// Return on an area: from here the arrow keys scroll it, and so does the trackpad.
@@ -205,7 +297,10 @@ final class Controller {
             if command == .clear { model.query = "" }
         case (.pressing, .type(let text)):
             // Already typing the next command while the press animates.
+            refreshing?.cancel()
+            collecting += 1
             model.reset()
+            model.mode = .search
             model.phase = .typing
             model.query = text
         case (_, .escape):
@@ -272,6 +367,8 @@ final class Controller {
         })
     }
 
+    private static let takesOver = Walker.textRoles.union(["AXPopUpButton", "AXMenuButton"])
+
     /// Press, pulse the ring, then fly back to the notch for the next command. Keys stay
     /// captured the whole time; only Esc (or a double tap of ⌘) ends the chain.
     private func pressSelected() {
@@ -282,6 +379,22 @@ final class Controller {
         forgetControls() // the press may change what is on screen
         areas = []
         Presser.press(target)
+        if model.mode == .click {
+            if Self.takesOver.contains(target.role) {
+                // Typing, or a menu's own arrow keys, come next: they belong to the app.
+                tap.capturing = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                    if self?.model.phase == .pressing { self?.close() }
+                }
+                return
+            }
+            // Stay for the next click, once what this one changed shows up; a page may load slowly.
+            refreshClickables(after: 0.45)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+                if self?.model.phase == .targeting { self?.refreshClickables(after: 0) }
+            }
+            return
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [model] in
             guard model.phase == .pressing else { return }
             model.reset()
@@ -295,6 +408,17 @@ final class Controller {
     private func move(_ direction: Nav.Direction) {
         guard model.phase == .targeting, let current = model.current else { return }
         if selectedArea != nil { return scroll(direction) }
+        if model.mode == .click {
+            guard !reaching else { return }
+            let next = model.neighbour(direction)
+            let leaves = next.map { i in
+                let frame = model.targets[i].target.frame
+                return current.target.scroller.map { !$0.contains(CGPoint(x: frame.midX, y: frame.midY)) } ?? false
+            } ?? true
+            if leaves && (direction == .up || direction == .down) { return reach(direction, else: next) }
+            if let next { model.select(next) } else { model.shakes += 1 }
+            return
+        }
         if current.target.kind == .menu {
             model.move(direction == .down || direction == .right ? 1 : -1) // menus sort last, so this wraps to the best match
         } else if let i = model.neighbour(direction) ?? model.targets.firstIndex(where: { $0.target.kind == .menu }) {
@@ -405,7 +529,12 @@ final class Controller {
         let location = CGEvent(source: nil)?.location ?? CGPoint(x: area.frame.midX, y: area.frame.midY)
         let step: Int32 = direction == .down || direction == .right ? -15 : 15
         let sideways = direction == .left || direction == .right
-        for i in 0..<6 {
+        wheel(at: location, by: step, sideways: sideways, times: 6)
+        scrolled()
+    }
+
+    private func wheel(at location: CGPoint, by step: Int32, sideways: Bool, times: Int) {
+        for i in 0..<times {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.012) {
                 guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                                           wheel1: sideways ? 0 : step, wheel2: sideways ? step : 0, wheel3: 0) else { return }
@@ -414,7 +543,6 @@ final class Controller {
                 event.post(tap: .cghidEventTap)
             }
         }
-        scrolled()
     }
 
     private func land(_ direction: Nav.Direction, from: CGRect) {
@@ -429,6 +557,11 @@ final class Controller {
     /// The app scrolled under Hawkeye: once it settles, move the highlights with their controls.
     private func scrolled() {
         guard model.mode != .scroll else { return } // areas stay put when their content moves
+        if model.mode == .click {
+            // Hide the outlines while the page moves under them, then find what is there now.
+            if model.phase == .targeting { model.phase = .typing }
+            return refreshClickables(after: 0.2)
+        }
         forgetControls()
         reframing?.cancel()
         let work = DispatchWorkItem { [weak self] in

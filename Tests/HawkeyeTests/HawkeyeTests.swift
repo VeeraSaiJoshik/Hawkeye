@@ -31,9 +31,14 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(run([cmd(true, at: 0), cmd(false, at: 0.08), .other, cmd(true, at: 0.2), cmd(false, at: 0.28)]).isEmpty)
     }
 
-    @Test func aThirdTapStartsOver() {
-        let taps = (0..<6).map { cmd($0 % 2 == 0, at: Double($0) * 0.08) }
-        #expect(run(taps) == [3]) // tap 3 starts a new pair, not a second activation
+    @Test func aThirdQuickTapIsATripleTapAndAFourthStartsOver() {
+        let taps = (0..<10).map { cmd($0 % 2 == 0, at: Double($0) * 0.08) }
+        #expect(run(taps) == [3, 9]) // the double tap fires at once, without waiting for a third
+        #expect(run(taps, .tripleTap) == [5])
+        // A third tap that comes late, or after typing, is the first of a new pair.
+        let pair = Array(taps[0..<4])
+        #expect(run(pair + [cmd(true, at: 0.9), cmd(false, at: 0.98)], .tripleTap).isEmpty)
+        #expect(run(pair + [.other, cmd(true, at: 0.32), cmd(false, at: 0.4)], .tripleTap).isEmpty)
     }
 
     @Test func aLongBareHoldFiresOnRelease() {

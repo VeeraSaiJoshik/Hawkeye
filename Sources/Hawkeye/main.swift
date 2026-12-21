@@ -34,6 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hint.isEnabled = false
         let wide = menu.addItem(withTitle: "Hold ⌘, or esc esc: whole screen", action: nil, keyEquivalent: "")
         wide.isEnabled = false
+        for title in ["Triple tap ⌘: arrow through clickable elements", "⌃⌘S: arrow through scrollable areas"] {
+            menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
+        }
         menu.addItem(.separator())
         access = menu.addItem(withTitle: "", action: #selector(requestAccess), keyEquivalent: "")
         access.target = self
@@ -112,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private static let demoModes: [String: Model.Mode] = ["scroll": .scroll]
+    private static let demoModes: [String: Model.Mode] = ["scroll": .scroll, "click": .click]
 
     private func startWhenTrusted() {
         if AXIsProcessTrusted() && controller.tap.start() { return applyCommandTab() }
@@ -253,12 +256,9 @@ func controls() -> Never {
         print(String(format: "  %@ \"%@\" at (%.0f, %.0f) %.0f×%.0f", item.role, String(item.label.prefix(40)),
                      item.frame.minX, item.frame.minY, item.frame.width, item.frame.height))
     }
-    if let first = items.first {
-        for direction in [Nav.Direction.right, .down] {
-            let next = Nav.pick(from: first.frame, direction, among: items.map(\.frame)).map { items[$0].label } ?? "nothing"
-            print("from \"\(first.label)\" \(direction) → \"\(next)\"")
-        }
-    }
+    let linking = Date()
+    let links = Nav.links(items.map(\.frame))
+    print("arrow links: \(links.joined().compactMap { $0 }.count) in \(Int(Date().timeIntervalSince(linking) * 1000)) ms")
     exit(0)
 }
 

@@ -1,7 +1,8 @@
 import Foundation
 
-/// Recognizes the two ⌘ gestures (either side): a double tap, two short bare presses in quick
-/// succession, and a long hold, one bare press held for a while and then released. A press that
+/// Recognizes the ⌘ gestures (either side): a double tap, two short bare presses in quick
+/// succession; a triple tap, a third one right after (the double tap has fired by then, so it
+/// never waits to see whether a third is coming); and a long hold, one bare press held for a while and then released. A press that
 /// is part of a shortcut (⌘C), combined with ⇧ ⌃ ⌥, or interrupted by typing or a click doesn't
 /// count. The long hold fires on release, so holding ⌘ before a shortcut or ⌘Tab never opens it.
 struct DoubleTap {
@@ -12,7 +13,7 @@ struct DoubleTap {
         case other
     }
 
-    enum Gesture: Equatable { case doubleTap, longHold }
+    enum Gesture: Equatable { case doubleTap, tripleTap, longHold }
 
     var maxHold: TimeInterval = 0.35
     var maxGap: TimeInterval = 0.4
@@ -24,6 +25,8 @@ struct DoubleTap {
     private var pressedAt: TimeInterval?
     private var clean = false
     private var lastTap: TimeInterval?
+    /// Taps so far in this quick succession.
+    private var taps = 0
 
     /// The gesture this input completes, if any.
     mutating func handle(_ input: Input) -> Gesture? {
@@ -60,12 +63,12 @@ struct DoubleTap {
                 lastTap = nil
                 return nil
             }
-            if let last = lastTap, start - last <= maxGap {
-                lastTap = nil
-                return .doubleTap
-            }
+            if let last = lastTap, start - last <= maxGap { taps += 1 } else { taps = 1 }
             lastTap = time
-            return nil
+            if taps == 2 { return .doubleTap }
+            guard taps == 3 else { return nil }
+            lastTap = nil
+            return .tripleTap
         }
     }
 }

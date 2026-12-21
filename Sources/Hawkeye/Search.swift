@@ -29,6 +29,8 @@ struct Target {
     var tier: Tier = .text
     /// The menu path and shortcut, or where OCR text was found.
     var detail: String? = nil
+    /// The visible part of the scrollable area this is in, if any.
+    var scroller: CGRect? = nil
 }
 
 /// Picking a window's scrollable areas from candidate frames, kept free of Accessibility calls
@@ -258,7 +260,7 @@ enum Nav {
     }
 }
 
-private struct ElementKey: Hashable {
+struct ElementKey: Hashable {
     let element: AXUIElement
     func hash(into hasher: inout Hasher) { hasher.combine(CFHash(element)) }
     static func == (a: ElementKey, b: ElementKey) -> Bool { CFEqual(a.element, b.element) }
@@ -274,6 +276,10 @@ final class Walker {
     /// Containers that are clicked rather than pressed (sidebar and list rows).
     static let rowRoles: Set<String> = ["AXRow", "AXCell"]
     static let textRoles: Set<String> = ["AXTextField", "AXComboBox", "AXSearchField", "AXTextArea"]
+    /// Roles that are clickable only if they say so: chats in Messages, icons in Finder, web
+    /// elements with a click handler.
+    private static let maybeRoles: Set<String> = ["AXGroup", "AXImage", "AXStaticText", "AXHeading", "AXUnknown",
+                                                  "AXListItem", "AXGenericElement"]
     private static let clipRoles: Set<String> = ["AXScrollArea", "AXWebArea"]
     /// Title, description (an icon's accessibility label) and help (its tooltip) are all searched.
     private static let keys = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXHelp",
@@ -396,7 +402,7 @@ final class Walker {
         let budget = min(deadline, Date().addingTimeInterval(1.2))
         nodes = 0
         stopped = false
-        walk(window.element, depth: 0, clip: window.frame, ancestor: nil, in: window, budget: budget, into: &found)
+        walk(window.element, depth: 0, clip: window.frame, scroller: nil, ancestor: nil, in: window, budget: budget, into: &found)
         found.removeAll { !visible(CGPoint(x: $0.frame.midX, y: $0.frame.midY), cgIndex: window.cgIndex) }
         return Match.ordered(found)
     }
@@ -420,7 +426,7 @@ final class Walker {
         return false
     }
 
-    private func walk(_ element: AXUIElement, depth: Int, clip: CGRect, ancestor: Ancestor?,
+    private func walk(_ element: AXUIElement, depth: Int, clip: CGRect, scroller: CGRect?, ancestor: Ancestor?,
                       in window: Window, budget: Date, into found: inout [Target]) {
         nodes += 1
         if nodes >= 12_000 || nodes % 150 == 0 && Date() >= budget { stopped = true }
@@ -471,9 +477,20 @@ final class Walker {
 
         if everything {
             // Every control a press could reach; cells are left to their rows.
-            if (isControl || role == "AXRow") && sized && frame.intersects(clip) {
+            if (isControl || role == "AXRow" || role == "AXTextArea") && sized && frame.intersects(clip) {
                 add(element, role: effectiveRole, label: label, frame: frame, quality: 0, tier: .text,
-                    in: window, into: &found)
+                    scroller: scroller, in: window, into: &found)
+            } else if ancestor == nil, sized, frame.intersects(clip), Self.maybeRoles.contains(role),
+                      Self.plausible(role, label: label, frame: frame, in: window.frame) {
+                let actions = Self.actions(element)
+                if actions.contains("AXPress") || actions.contains("AXOpen") {
+                    // Elements inside a scrolling list of a Catalyst app repeat its scroll actions.
+                    let list = scroller == nil && actions.contains("AXScrollDownByPage")
+                        ? Self.element(Self.attribute(element, "AXParent")).flatMap(Self.frame) : nil
+                    add(element, role: role, label: label, frame: frame, quality: 0, tier: .text,
+                        scroller: scroller ?? list, in: window, into: &found)
+                    nextAncestor = Ancestor(element: element, role: role, label: label, frame: frame)
+                }
             }
         } else if quality > 0, sized, frame.intersects(clip) {
             if isControl || isRow {
@@ -491,6 +508,7 @@ final class Walker {
         var childClip = clip
         if Self.clipRoles.contains(role) && sized { childClip = clip.intersection(frame) }
         if childClip.isNull { return }
+        let childScroller = Self.clipRoles.contains(role) && sized ? childClip : scroller
         var children = values[7] as? [AXUIElement] ?? []
         if role == "AXTable" || role == "AXOutline" || role == "AXList" {
             // Long lists list every row; only the visible ones matter.
@@ -498,12 +516,20 @@ final class Walker {
             else if let visible = Self.attribute(element, "AXVisibleChildren") as? [AXUIElement] { children = visible }
         }
         for child in children {
-            walk(child, depth: depth + 1, clip: childClip, ancestor: nextAncestor, in: window, budget: budget, into: &found)
+            walk(child, depth: depth + 1, clip: childClip, scroller: childScroller, ancestor: nextAncestor, in: window, budget: budget, into: &found)
         }
     }
 
+    /// Whether something that may be clickable looks like one thing to click. Web apps put a click
+    /// handler on the whole page, and Catalyst apps call every line of text pressable.
+    private static func plausible(_ role: String, label: String, frame: CGRect, in window: CGRect) -> Bool {
+        guard frame.width >= 12, frame.height >= 12,
+              frame.width * frame.height <= 0.2 * window.width * window.height else { return false }
+        return role != "AXStaticText" || (!label.isEmpty && frame.height >= 24)
+    }
+
     private func add(_ element: AXUIElement, role: String, label: String, frame: CGRect, quality: Int,
-                     tier: Target.Tier, in window: Window, into found: inout [Target]) {
+                     tier: Target.Tier, scroller: CGRect? = nil, in window: Window, into found: inout [Target]) {
         let key = ElementKey(element: element)
         if seen.contains(key) {
             // A control matched through several texts keeps its best quality, and counts as
@@ -517,7 +543,7 @@ final class Walker {
         seen.insert(key)
         found.append(Target(element: element, window: window.element, pid: window.pid, appName: window.appName,
                             label: label.trimmingCharacters(in: .whitespacesAndNewlines), role: role, frame: frame,
-                            rank: window.rank, quality: quality, tier: tier))
+                            rank: window.rank, quality: quality, tier: tier, scroller: scroller))
     }
 
     /// Every visible control in a window, for moving between them with the arrow keys.
@@ -525,7 +551,7 @@ final class Walker {
         var found: [Target] = []
         nodes = 0
         stopped = false
-        walk(window.element, depth: 0, clip: window.frame, ancestor: nil, in: window,
+        walk(window.element, depth: 0, clip: window.frame, scroller: nil, ancestor: nil, in: window,
              budget: Date().addingTimeInterval(1.5), into: &found)
         return found.filter { visible(CGPoint(x: $0.frame.midX, y: $0.frame.midY), cgIndex: window.cgIndex) }
     }
@@ -766,7 +792,9 @@ final class Search {
 
     /// The front app's focused window, every visible control in it, and where to start moving
     /// from: its focused control if that is a small, visible one.
-    func frontControls(done: @escaping (_ window: AXUIElement?, _ bounds: CGRect, _ start: CGRect?, _ items: [Target]) -> Void) {
+    /// `following`: an element whose new frame is reported as `start` instead, after a scroll.
+    func frontControls(following: AXUIElement? = nil,
+                       done: @escaping (_ window: AXUIElement?, _ bounds: CGRect, _ start: CGRect?, _ items: [Target]) -> Void) {
         queue.async {
             let walker = Walker(query: "", everything: true)
             let windows = walker.windows()
@@ -776,6 +804,11 @@ final class Search {
                 return
             }
             let items = walker.controls(window)
+            if let following {
+                let frame = Walker.frame(following)
+                DispatchQueue.main.async { done(window.element, window.frame, frame, items) }
+                return
+            }
             var start: CGRect?
             let app = AXUIElementCreateApplication(pid)
             if let focused = Walker.element(Walker.attribute(app, "AXFocusedUIElement")),

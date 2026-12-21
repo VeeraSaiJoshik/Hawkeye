@@ -7,7 +7,7 @@ struct Shown: Identifiable {
     let id: Int
     var target: Target
     let rect: CGRect
-    let icon: NSImage?
+    var icon: NSImage? { NSRunningApplication(processIdentifier: target.pid)?.icon }
 
     init(id: Int, target: Target) {
         self.id = id
@@ -16,15 +16,15 @@ struct Shown: Identifiable {
         let primary = NSScreen.screens.first?.frame.maxY ?? 0
         rect = CGRect(x: target.frame.minX, y: primary - target.frame.maxY,
                       width: target.frame.width, height: target.frame.height)
-        icon = NSRunningApplication(processIdentifier: target.pid)?.icon
     }
 }
 
 @Observable
 final class Model {
     enum Phase { case hidden, emerging, typing, targeting, pressing, leaving }
-    /// What the highlights are: matches for a query, or every scrollable area of the window (⌃⌘S).
-    enum Mode { case search, scroll }
+    /// What the highlights are: matches for a query, or every clickable element of the
+    /// window (triple tap of ⌘), or every scrollable area of it (⌃⌘S).
+    enum Mode { case search, click, scroll }
 
     var phase: Phase = .hidden
     /// What the search covers: the window being worked in, or the whole screen.
@@ -37,12 +37,14 @@ final class Model {
     var placeholder: String {
         switch mode {
         case .search: return scope == .window ? "Find in this window" : "Find anywhere on screen"
+        case .click: return "Move with the arrow keys"
         case .scroll: return locked ? "Scroll with the arrow keys" : "Choose an area to scroll"
         }
     }
     var symbol: String {
         switch mode {
         case .search: return scope == .window ? "macwindow" : "scope"
+        case .click: return "cursorarrow.rays"
         case .scroll: return "arrow.up.and.down"
         }
     }
@@ -132,10 +134,16 @@ final class Model {
         moved = false
     }
 
-    /// Highlight exactly these, with the ring on one of them.
+    /// Highlight exactly these, with the ring on one of them. Elements already shown keep their
+    /// identity, so refreshing doesn't make them blink.
     func show(_ found: [Target], selecting index: Int) {
         focus = nil
+        var known: [ElementKey: Int] = [:]
+        for shown in targets { if let element = shown.target.element { known[ElementKey(element: element)] = shown.id } }
         targets = found.map { target in
+            if let id = target.element.flatMap({ known.removeValue(forKey: ElementKey(element: $0)) }) {
+                return Shown(id: id, target: target)
+            }
             defer { nextID += 1 }
             return Shown(id: nextID, target: target)
         }
@@ -308,7 +316,11 @@ struct ScreenOverlay: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            if model.phase == .targeting && !model.locked {
+            if model.phase == .targeting && model.mode == .click {
+                // There can be hundreds: drawn in one go, and fainter than matches.
+                Marks(rects: model.targets.map { local($0.rect) })
+                    .transition(.opacity)
+            } else if model.phase == .targeting && !model.locked {
                 ForEach(model.targets) { shown in
                     if shown.id != model.current?.id { Outline(shown: shown, rect: local(shown.rect)) }
                 }
@@ -435,6 +447,22 @@ private struct Prompt: View {
     }
 }
 
+/// Thin outlines around every clickable element.
+private struct Marks: View, Equatable {
+    let rects: [CGRect]
+
+    var body: some View {
+        Canvas { context, _ in
+            for rect in rects {
+                let box = rect.insetBy(dx: -2, dy: -2)
+                let path = Path(roundedRect: box, cornerRadius: min(7, box.height / 2), style: .continuous)
+                context.stroke(path, with: .color(.black.opacity(0.35)), lineWidth: 2.5) // for light pages
+                context.stroke(path, with: .color(.cyan.opacity(0.75)), lineWidth: 1)
+            }
+        }
+    }
+}
+
 private struct Outline: View {
     let shown: Shown
     let rect: CGRect
@@ -487,6 +515,7 @@ private struct Chip: View {
 
     private var hint: String {
         if model.mode == .scroll { return model.locked ? "← ↑ ↓ → scroll  esc" : "← ↑ ↓ → choose  ↩ scroll  esc" }
+        if model.mode == .click { return "← ↑ ↓ → move  ↩ click  esc" }
         if shown.target.kind == .scroll { return "⌥← →  ↑ ↓ scroll  esc" }
         return model.focus == nil ? "← ↑ ↓ →  ↩  esc" : "⌘⇧ arrows  ↩  esc"
     }
