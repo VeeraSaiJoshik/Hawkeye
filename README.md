@@ -195,7 +195,8 @@ swift test                                  # double-tap detector, matching, OCR
   Hawkeye is open. Menu-command matches have no window, so there they step through matches.
 - Scrollable areas inside a web page are found by layout, not by asking the page: two
   scrolling boxes stacked one above the other (or a column that doesn't scroll) can show up
-  as one area, or as an area that doesn't move. ⌥←/→ also take word-by-word cursor movement
+  as one area, or as an area that doesn't move. Safari's engine leaves out plain
+  `<div>` scrollers, so there such a page is one area unless it marks its parts (`<nav>`, `<main>`). ⌥←/→ also take word-by-word cursor movement
   from the app while Hawkeye is open.
 - Chromium and Electron apps build their web accessibility tree on request. Hawkeye asks as soon
   as it opens, but the very first search in such an app can miss web content.
