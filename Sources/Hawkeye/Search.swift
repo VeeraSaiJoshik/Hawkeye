@@ -31,6 +31,8 @@ struct Target {
     var detail: String? = nil
     /// The visible part of the scrollable area this is in, if any.
     var scroller: CGRect? = nil
+    /// Evidence for rechecking OCR-only text before a coordinate click.
+    var word: ScreenText.Word? = nil
 }
 
 /// Picking a window's scrollable areas from candidate frames, kept free of Accessibility calls
@@ -780,7 +782,9 @@ final class Search {
             // OCR runs alongside the Accessibility walk and finds text it can't see.
             let ocr = DispatchGroup()
             ocr.enter()
-            Task.detached {
+            Task.detached { [weak self] in
+                defer { ocr.leave() }
+                guard await MainActor.run(body: { [weak self] in self?.generation == token }) else { return }
                 var hits = await ScreenText.find(query, windows: windows, region: only?.frame, cache: cache)
                 if let only {
                     hits.removeAll { hit in
@@ -789,7 +793,6 @@ final class Search {
                     }
                 }
                 deliver(hits)
-                ocr.leave()
             }
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
             var menusDone = front == nil

@@ -13,6 +13,7 @@ final class Controller {
     private let overlay = Overlay()
     private let search = Search()
     private var closing: DispatchWorkItem?
+    private var textPress: Task<Void, Never>?
     /// Every visible control of the window the arrows are moving in, fetched on the first arrow.
     private var navWindow: AXUIElement?
     private var navItems: [Target] = []
@@ -252,6 +253,7 @@ final class Controller {
 
     /// Drop the results and go back to the query bar.
     private func clearSearch() {
+        cancelTextPress()
         search.cancel()
         collecting += 1
         model.searching = false
@@ -368,13 +370,32 @@ final class Controller {
     /// Press, pulse the ring, then fly back to the notch for the next command. Keys stay
     /// captured the whole time; only Esc (or a double tap of ⌘) ends the chain.
     private func pressSelected() {
-        guard let target = model.current?.target else { return }
+        guard let shown = model.current else { return }
+        let target = shown.target
+        cancelTextPress()
         search.cancel()
         search.invalidateOCR()
         model.searching = false
         model.phase = .pressing
         forgetControls() // the press may change what is on screen
         areas = []
+        if target.kind == .text {
+            textPress = Task { @MainActor [weak self] in
+                let pressed = await Presser.pressText(target)
+                guard let self, !Task.isCancelled else { return }
+                self.textPress = nil
+                guard self.model.phase == .pressing, self.model.current?.id == shown.id else { return }
+                if pressed {
+                    self.resetAfterPress(shown.id)
+                } else {
+                    self.clearSearch()
+                    self.model.message = "Text changed · Return to search again"
+                    self.model.shakes += 1
+                    self.search.prepareOCR(self.model.scope)
+                }
+            }
+            return
+        }
         Presser.press(target)
         if model.mode == .click {
             if Self.takesOver.contains(target.role) {
@@ -392,8 +413,17 @@ final class Controller {
             }
             return
         }
+        resetAfterPress(shown.id)
+    }
+
+    private func cancelTextPress() {
+        textPress?.cancel()
+        textPress = nil
+    }
+
+    private func resetAfterPress(_ id: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self, self.model.phase == .pressing else { return }
+            guard let self, self.model.phase == .pressing, self.model.current?.id == id else { return }
             self.model.reset()
             self.model.phase = .typing
             self.search.prepareOCR(self.model.scope)
@@ -560,6 +590,10 @@ final class Controller {
             if model.phase == .targeting { model.phase = .typing }
             return refreshClickables(after: 0.2)
         }
+        if textPress != nil {
+            cancelTextPress()
+            if model.phase == .pressing { clearSearch() }
+        }
         forgetControls()
         search.invalidateOCR()
         if model.searching {
@@ -577,6 +611,7 @@ final class Controller {
             self.search.reframe(shown.map(\.target)) { [weak self] frames in
                 guard let self, self.model.phase == .targeting else { return }
                 self.model.reframe(shown, frames)
+                if self.model.phase == .typing { self.search.prepareOCR(self.model.scope) }
             }
         }
         reframing = work
@@ -593,6 +628,7 @@ final class Controller {
         areas = []
         collecting += 1
         tap.capturing = false
+        cancelTextPress()
         reframing?.cancel()
         search.cancel()
         search.invalidateOCR()

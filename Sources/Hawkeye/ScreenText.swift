@@ -64,6 +64,37 @@ enum ScreenText {
         }
     }
 
+    /// Recheck just the word's pixels in the original coordinate space. Changes elsewhere
+    /// (a blinking cursor, for example) shouldn't prevent a click on unchanged text.
+    struct Word {
+        let displayID: CGDirectDisplayID
+        let bounds: CGRect
+        let rect: CGRect
+        let fingerprint: Int
+
+        init?(_ rect: CGRect, in frame: Frame) {
+            guard let fingerprint = frame.fingerprint(in: rect) else { return nil }
+            self.displayID = frame.displayID
+            self.bounds = frame.bounds
+            self.rect = rect
+            self.fingerprint = fingerprint
+        }
+
+        func matches(_ frame: Frame) -> Bool {
+            frame.displayID == displayID && frame.bounds == bounds && frame.fingerprint(in: rect) == fingerprint
+        }
+
+        func isVisible() async -> Bool {
+            guard !Task.isCancelled, CGPreflightScreenCaptureAccess(),
+                  let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+                  let display = content.displays.first(where: { $0.displayID == displayID }),
+                  CGDisplayBounds(displayID).contains(bounds) else { return false }
+            let mine = content.applications.filter { $0.processID == getpid() }
+            guard let current = await capture(display, area: bounds, excluding: mine) else { return false }
+            return matches(current)
+        }
+    }
+
     /// A nil query warms the cache without hit-testing or constructing targets. On Return
     /// capture again to detect even in-place changes (a new tab, animation or edited text).
     static func find(_ query: String?, windows: [Walker.Window], region: CGRect? = nil,
@@ -88,7 +119,7 @@ enum ScreenText {
                         lines = query == nil ? nil : frame.recognize()
                     }
                     guard let query, let lines else { return [] }
-                    return matches(query, in: lines, bounds: area, windows: windows)
+                    return matches(query, in: lines, frame: frame, windows: windows)
                 }
             }
             var all: [Target] = []
@@ -115,7 +146,7 @@ enum ScreenText {
     }
 
     /// Resolve ownership and AX hit tests against the windows at query time.
-    private static func matches(_ query: String, in lines: [VNRecognizedText], bounds: CGRect,
+    private static func matches(_ query: String, in lines: [VNRecognizedText], frame: Frame,
                                 windows: [Walker.Window]) -> [Target] {
         let front = NSWorkspace.shared.frontmostApplication
         var found: [Target] = []
@@ -124,7 +155,7 @@ enum ScreenText {
             let line = candidate.string
             for hit in Match.occurrences(of: query, in: line) {
                 guard let box = (try? candidate.boundingBox(for: hit.range))??.boundingBox else { continue }
-                let rect = Frame.rect(for: box, in: bounds)
+                let rect = Frame.rect(for: box, in: frame.bounds)
                 let center = CGPoint(x: rect.midX, y: rect.midY)
                 // The frontmost window under the text is the one showing it.
                 let owner = windows.filter { $0.frame.contains(center) }.min { $0.cgIndex < $1.cgIndex }
@@ -139,12 +170,13 @@ enum ScreenText {
                                         quality: hit.quality, kind: .control, tier: .text))
                     continue
                 }
+                guard let word = Word(rect, in: frame) else { continue }
                 found.append(Target(element: nil, window: owner?.element,
                                     pid: owner?.pid ?? front?.processIdentifier ?? 0, appName: name,
                                     label: text, role: "Text",
                                     frame: rect.insetBy(dx: -3, dy: -2), rank: owner?.rank ?? 1_000_000,
                                     quality: hit.quality, kind: .text, tier: .text,
-                                    detail: "Text on screen · \(name)"))
+                                    detail: "Text on screen · \(name)", word: word))
             }
         }
         return found

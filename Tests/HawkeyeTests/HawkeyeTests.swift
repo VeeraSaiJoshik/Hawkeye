@@ -141,9 +141,13 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         let after = try capture(bounds)
         #expect(fingerprint != after.fingerprint(in: bounds))
         let word = CGRect(x: -16, y: 21, width: 6, height: 5)
-        #expect(before.fingerprint(in: word) != after.fingerprint(in: word))
-        let other = word.offsetBy(dx: -18, dy: 0)
-        #expect(before.fingerprint(in: other) == after.fingerprint(in: other))
+        let changed = try #require(ScreenText.Word(word, in: before))
+        #expect(changed.matches(before))
+        #expect(!changed.matches(after))
+        #expect(!changed.matches(moved))
+        let other = try #require(ScreenText.Word(word.offsetBy(dx: -18, dy: 0), in: before))
+        #expect(other.matches(after))
+        #expect(!other.matches(ScreenText.Frame(displayID: 2, bounds: bounds, image: before.image)))
         #expect(before.fingerprint(in: .zero) == nil)
     }
 }

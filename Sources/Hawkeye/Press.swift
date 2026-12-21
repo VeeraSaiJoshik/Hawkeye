@@ -12,18 +12,31 @@ enum Presser {
             case .menu:
                 // Menu bar commands can be pressed without opening the menu.
                 if let item = target.element { AXUIElementPerformAction(item, kAXPressAction as CFString) }
-            case .text:
-                // Visible text belongs to the frontmost window under it; bring its app forward
-                // so the click acts instead of only focusing the window.
-                bringForward(target, raise: false)
-                click(CGPoint(x: target.frame.midX, y: target.frame.midY))
             case .control:
                 bringForward(target, raise: true)
                 perform(target)
-            case .scroll:
-                break // scroll areas are scrolled, never clicked
+            case .scroll, .text:
+                break // scroll areas use wheel events, OCR coordinates require pressText
             }
         }
+    }
+
+    /// Activation can itself rearrange windows. Check the word after bringing its app
+    /// forward, and fail closed if the display, owner or word has disappeared.
+    static func pressText(_ target: Target) async -> Bool {
+        guard let word = target.word, !Task.isCancelled else { return false }
+        await withCheckedContinuation { continuation in
+            queue.async {
+                bringForward(target, raise: false)
+                continuation.resume()
+            }
+        }
+        let center = CGPoint(x: word.rect.midX, y: word.rect.midY)
+        if let window = target.window, Walker.frame(window)?.contains(center) != true { return false }
+        guard await word.isVisible(), !Task.isCancelled,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid else { return false }
+        queue.async { click(center) }
+        return true
     }
 
     private static func bringForward(_ target: Target, raise: Bool) {
@@ -54,7 +67,7 @@ enum Presser {
                AXUIElementPerformAction(element, kAXPressAction as CFString) == .success { return }
         }
         // Rows, cells and anything without a press action: click its center.
-        let frame = Walker.frame(element) ?? target.frame
+        guard let frame = Walker.frame(element) else { return } // never click a vanished element's old frame
         click(CGPoint(x: frame.midX, y: frame.midY))
     }
 
