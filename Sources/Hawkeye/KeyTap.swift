@@ -2,14 +2,15 @@ import AppKit
 import ApplicationServices
 
 enum KeyCommand: Equatable {
-    /// `arrow`: ⌘⇧ + an arrow key, moving between controls. `scrolled`: the page moved under
-    /// the highlights (a scroll gesture or a plain arrow key, both of which reach the app).
-    /// `area`: ⌥←/→, the previous or next scrollable area. `scroll`: ↑/↓ while an area is
-    /// selected, which scroll it instead of reaching the app.
+    /// `move`: a plain arrow key while something is highlighted: go to the next one that way, or
+    /// scroll the selected area. `arrow`: ⌘⇧ + an arrow key, moving to any control nearby.
+    /// `scrolled`: the page moved under the highlights (a scroll gesture, or a plain arrow key
+    /// with nothing highlighted, both of which reach the app).
+    /// `area`: ⌥←/→, the previous or next scrollable area.
     /// `escape`: Esc, which closes Hawkeye but may be followed by a second Esc. `widen`: that
     /// second Esc, or a long hold of ⌘ while Hawkeye is open: search the whole screen.
-    case type(String), backspace, clear, next, previous, submit, cancel, arrow(Nav.Direction), scrolled
-    case area(Int), scroll(Nav.Direction), escape, widen
+    case type(String), backspace, clear, submit, cancel, move(Nav.Direction), arrow(Nav.Direction), scrolled
+    case area(Int), escape, widen
 }
 
 /// Keys for Hawkeye's ⌘Tab switcher. `start`: ⌘Tab (reversed with ⇧). `step`: Tab or ⇧Tab
@@ -35,8 +36,9 @@ final class KeyTap {
 
     var onActivate: (Search.Scope) -> Void = { _ in }
     var onCommand: (KeyCommand) -> Void = { _ in }
-    /// True while a scrollable area is selected, so ↑/↓ scroll it.
-    var scrollsArea: () -> Bool = { false }
+    /// True while something is highlighted, so plain arrow keys move between the highlights
+    /// instead of reaching the app.
+    var takesArrows: () -> Bool = { false }
     /// True while Hawkeye mode owns the keyboard.
     var capturing = false
 
@@ -222,13 +224,13 @@ final class KeyTap {
             onCommand(.area(code == 124 ? 1 : -1)) // ⌥←/→: cycle the window's scrollable areas
             return nil
         }
-        if !option, !shift, code == 125 || code == 126, scrollsArea() {
+        if !option, let direction = directions[code], takesArrows() {
             eaten.insert(code)
-            onCommand(.scroll(code == 125 ? .down : .up)) // scroll the selected area
+            onCommand(.move(direction)) // move between the highlights
             return nil
         }
         if directions[code] != nil {
-            // Plain arrows belong to the app: they scroll the page or move in its list.
+            // With nothing highlighted, arrows belong to the app: they scroll or move in a list.
             onCommand(.scrolled)
             return Unmanaged.passUnretained(event)
         }
@@ -236,7 +238,6 @@ final class KeyTap {
         switch code {
         case 53: onCommand(.escape)                          // esc
         case 36, 76: onCommand(.submit)                      // return, enter
-        case 48: onCommand(shift ? .previous : .next)        // tab
         case 51: onCommand(option ? .clear : .backspace)     // delete
         default:
             if let text = NSEvent(cgEvent: event)?.characters,

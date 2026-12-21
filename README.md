@@ -12,19 +12,21 @@ Press any button on screen from the keyboard.
    - With no focused window (the desktop, say), the double tap searches the whole screen.
 2. **Type a word** and press **Return**, e.g. `save`.
 3. The bar stays under the notch, and a separate glass box pops up right on the best match:
-   what Return will press. **Tab** / **Shift-Tab** step through the matches.
+   what Return will press. The **arrow keys** move between the matches: to the nearest one that
+   way, and past the edge on to the menu bar commands. Every match can be reached. (Tab does
+   nothing here.)
    **⌘⇧ + arrow keys** move the ring to the nearest clickable control in that direction (any
    button, link, field or row in the same window, web page or app). They work from a match, and
    also straight from the query bubble, before searching: then they start from the app's focused
-   control, else the mouse pointer, else the window's corner. Tab returns to the matches.
+   control, else the mouse pointer, else the window's corner. A plain arrow returns to the matches.
 
-   Plain **↑ ↓ ← →** and trackpad or mouse scrolling go to the app as usual, so the page or the
-   scroll view you are in scrolls while Hawkeye stays open. The highlights follow their controls
-   once the scroll settles; OCR text, which can't be followed, is dropped.
+   Trackpad and mouse scrolling go to the app as usual while Hawkeye stays open, and so do plain
+   arrows until something is highlighted. The highlights follow their controls once the scroll
+   settles; OCR text, which can't be followed, is dropped.
 
    **⌥← / ⌥→** select the front window's scrollable areas one by one (Dia's sidebar, the
    chat, an artifact panel; Finder's sidebar and file list). The first press picks the area
-   under the pointer, then they cycle left to right. While an area is selected, **↑ / ↓** scroll
+   under the pointer, then they cycle left to right. While an area is selected, the **arrow keys** scroll
    it, and the pointer is moved into it so the trackpad scrolls it too. ⌘⇧ arrows move from it
    to the controls inside; Return does nothing on an area.
 
@@ -139,10 +141,13 @@ swift test                                  # double-tap detector, matching, OCR
 - **⌘⇧ arrows** (`Nav` in `Search.swift`): on the first press the window is walked once more
   for every visible control. The pick prefers controls in line with the current one (same row
   for ←/→, same column for ↑/↓), then the nearest center.
+- **Arrows between matches** (`Nav.links`): the same pick, worked out for every match at once.
+  Position alone leaves some items unreachable in crowded layouts, so any that were skipped are
+  spliced in next to their nearest neighbour, and groups with no way out get one.
 - **Scrollable areas** (`Panes` and `Walker.scrollAreas` in `Search.swift`): native
   `AXScrollArea`s, web pages and frames (`AXWebArea`), and, inside web pages, boxes laid out
   side by side as columns (Chromium doesn't say which of its boxes scroll). A box that only
-  wraps another, or is mostly split into areas, gives way to them. ↑/↓ post small pixel
+  wraps another, or is mostly split into areas, gives way to them. The arrow keys post small pixel
   scroll-wheel steps at the area, marked so the tap lets them through.
 - **Press** (`Press.swift`): menu commands get `AXPress` without opening the menu; controls are
   raised if behind, then pressed (text fields focused, rows clicked); OCR text is clicked after

@@ -1,8 +1,8 @@
 import AppKit
 import ApplicationServices
 
-/// Hawkeye mode: double tap ⌘ → type a word → Return → Tab through matches (or arrow to any
-/// nearby control) → Return presses, then the bubble returns for the next command until Esc.
+/// Hawkeye mode: double tap ⌘ → type a word → Return → arrow keys through the matches (⌘⇧ +
+/// arrow to any nearby control) → Return presses, then the bubble returns for the next command until Esc.
 /// The double tap searches the window being worked in; a long hold of ⌘, or Esc twice, the
 /// whole screen.
 final class Controller {
@@ -24,11 +24,11 @@ final class Controller {
     init() {
         tap.onActivate = { [weak self] scope in self?.activate(scope) }
         tap.onCommand = { [weak self] command in self?.handle(command) }
-        tap.scrollsArea = { [weak self] in self?.selectedArea != nil }
+        tap.takesArrows = { [weak self] in self?.model.phase == .targeting }
     }
 
     var isOpen: Bool { model.phase != .hidden && model.phase != .leaving }
-    /// The scrollable area the ring is on, if any: ↑/↓ scroll it.
+    /// The scrollable area the ring is on, if any: the arrow keys scroll it.
     private var selectedArea: Target? {
         guard model.phase == .targeting, let target = model.current?.target, target.kind == .scroll else { return nil }
         return target
@@ -110,20 +110,14 @@ final class Controller {
             model.message = nil
         case (.typing, .submit):
             submit()
-        case (.typing, .next), (.typing, .previous):
-            if !model.targets.isEmpty { model.phase = .targeting }
         case (.typing, .arrow(let direction)), (.targeting, .arrow(let direction)):
             step(direction)
         case (.typing, .area(let offset)), (.targeting, .area(let offset)):
             cycleArea(offset)
-        case (.targeting, .scroll(let direction)):
-            scroll(direction)
+        case (.targeting, .move(let direction)):
+            move(direction)
         case (_, .scrolled):
             scrolled()
-        case (.targeting, .next):
-            model.move(1)
-        case (.targeting, .previous):
-            model.move(-1)
         case (.targeting, .submit):
             if selectedArea != nil { model.shakes += 1 } else { pressSelected() } // areas aren't clicked
         case (.targeting, .backspace), (.targeting, .clear), (.targeting, .type):
@@ -220,6 +214,23 @@ final class Controller {
         }
     }
 
+    /// A plain arrow key: the nearest highlighted match that way. Menu commands have no place of
+    /// their own on screen: they follow past the edge of the matches, one after the other, and
+    /// lead back to the best match. On a scrollable area, scroll it.
+    private func move(_ direction: Nav.Direction) {
+        guard let current = model.current else { return }
+        if selectedArea != nil { return scroll(direction) }
+        if current.target.kind == .menu {
+            model.move(direction == .down || direction == .right ? 1 : -1) // menus sort last, so this wraps to the best match
+        } else if let i = model.neighbour(direction) ?? model.targets.firstIndex(where: { $0.target.kind == .menu }) {
+            model.select(i)
+        } else if model.focus != nil {
+            model.move(1) // back to the match the ⌘⇧ arrows started from
+        } else {
+            model.shakes += 1 // nothing further that way
+        }
+    }
+
     /// ⌘⇧ + arrow: move the ring to the nearest control that way, in the same window. With
     /// nothing selected yet (the query bubble is up), start in the front app's window, from its
     /// focused control, else the mouse pointer, else a corner. Menu commands have no window, so
@@ -312,16 +323,17 @@ final class Controller {
         CGAssociateMouseAndMouseCursorPosition(1)
     }
 
-    /// ↑/↓ on a selected area: a short burst of small scroll steps there, so held keys glide.
+    /// An arrow on a selected area: a short burst of small scroll steps there, so held keys glide.
     private func scroll(_ direction: Nav.Direction) {
         guard let area = selectedArea else { return }
         point(at: area.frame)
         let location = CGEvent(source: nil)?.location ?? CGPoint(x: area.frame.midX, y: area.frame.midY)
-        let step: Int32 = direction == .down ? -15 : 15
+        let step: Int32 = direction == .down || direction == .right ? -15 : 15
+        let sideways = direction == .left || direction == .right
         for i in 0..<6 {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.012) {
-                guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                          wheel1: step, wheel2: 0, wheel3: 0) else { return }
+                guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                          wheel1: sideways ? 0 : step, wheel2: sideways ? step : 0, wheel3: 0) else { return }
                 event.location = location
                 event.setIntegerValueField(.eventSourceUserData, value: KeyTap.marker)
                 event.post(tap: .cghidEventTap)

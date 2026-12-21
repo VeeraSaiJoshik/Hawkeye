@@ -34,12 +34,14 @@ final class Model {
     var notice: String? { didSet { layoutBar() } }
     var searching = false
     var message: String?
-    var targets: [Shown] = []
+    var targets: [Shown] = [] { didSet { links = nil } }
+    /// Where the arrow keys lead between the matches (see `Nav.links`), worked out when needed.
+    @ObservationIgnored private var links: (indices: [Int], ways: [[Int?]])?
     var selected = 0
-    /// A control reached with the arrow keys. It need not be a match; Tab returns to the matches.
+    /// A control reached with ⌘⇧ + arrow keys. It need not be a match; a plain arrow returns to them.
     var focus: Shown?
     var shakes = 0
-    /// Set once Tab moves the selection; until then, a better match arriving takes the lead.
+    /// Set once an arrow key moves the selection; until then, a better match arriving takes the lead.
     private var moved = false
     private var nextID = 0
     /// The notch (or a sliver under the menu bar) the bubble grows out of.
@@ -146,13 +148,38 @@ final class Model {
         selected = moved ? (targets.firstIndex { $0.id == keep } ?? 0) : 0
     }
 
-    /// Tab: the next match, leaving any control reached with the arrows.
+    /// Put the ring on a match.
+    func select(_ index: Int) {
+        guard targets.indices.contains(index) else { return }
+        moved = true
+        focus = nil
+        selected = index
+    }
+
+    /// The match an arrow key leads to from the current one, nil at an edge. Menu commands have no
+    /// place of their own on screen, so they are left out.
+    func neighbour(_ direction: Nav.Direction) -> Int? {
+        guard let current else { return nil }
+        if links == nil {
+            let placed = targets.indices.filter { targets[$0].target.kind != .menu }
+            links = (placed, Nav.links(placed.map { targets[$0].target.frame }))
+        }
+        guard let links else { return nil }
+        if focus == nil, let i = links.indices.firstIndex(of: selected) {
+            return links.ways[i][direction.rawValue].map { links.indices[$0] }
+        }
+        // On a control reached with ⌘⇧ + arrows: the nearest match that way.
+        return Nav.pick(from: current.target.frame, direction, among: links.indices.map { targets[$0].target.frame })
+            .map { links.indices[$0] }
+    }
+
+    /// The next match in order, leaving any control reached with ⌘⇧ + arrows.
     func move(_ step: Int) {
         guard !targets.isEmpty else { return }
         moved = true
         if focus != nil {
             focus = nil
-            if step > 0 { return } // back to the match the arrows started from
+            if step > 0 { return } // back to the match they started from
         }
         selected = (selected + step + targets.count) % targets.count
     }
@@ -182,7 +209,7 @@ final class Model {
         if targets.isEmpty && focus == nil && phase == .targeting { phase = .typing }
     }
 
-    /// Arrows: put the ring on any control.
+    /// ⌘⇧ + arrows, ⌥ + arrows: put the ring on any control or area.
     func land(on target: Target) {
         moved = true
         focus = Shown(id: nextID, target: target)
@@ -421,7 +448,7 @@ private struct Chip: View {
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            Text(shown.target.kind == .scroll ? "⌥← →  ↑ ↓ scroll  esc" : model.focus == nil ? "⇥  ↩  esc" : "⌘⇧ arrows  ↩  esc")
+            Text(shown.target.kind == .scroll ? "⌥← →  ↑ ↓ scroll  esc" : model.focus == nil ? "← ↑ ↓ →  ↩  esc" : "⌘⇧ arrows  ↩  esc")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.tertiary)
         }

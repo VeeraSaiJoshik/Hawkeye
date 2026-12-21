@@ -110,6 +110,31 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Nav.pick(from: grid[2], .right, among: grid) == nil)
         #expect(Nav.pick(from: grid[0], .down, among: [CGRect(x: -10, y: -10, width: 300, height: 40)]) == nil)
     }
+
+    @Test func arrowsReachEveryItemFromEveryOther() {
+        var seed: UInt64 = 7
+        func random(_ range: ClosedRange<Int>) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return range.lowerBound + Int((seed >> 33) % UInt64(range.count))
+        }
+        for round in 0..<60 {
+            // Crowded, overlapping and nested boxes, where position alone skips some.
+            let frames = (0..<(2 + round)).map { _ in
+                CGRect(x: random(0...1300), y: random(0...850), width: random(20...300), height: random(14...120))
+            }
+            let links = Nav.links(frames)
+            for start in frames.indices {
+                var seen: Set<Int> = [start], stack = [start]
+                while let i = stack.popLast() {
+                    for j in links[i].compactMap({ $0 }) where seen.insert(j).inserted { stack.append(j) }
+                }
+                #expect(seen.count == frames.count)
+            }
+        }
+        // A plain grid keeps its obvious moves.
+        #expect(Nav.links(grid)[4] == [1, 7, 3, 5])
+        #expect(Nav.links(grid)[0] == [nil, 3, nil, 1])
+    }
 }
 
 @Suite struct PaneTests {
