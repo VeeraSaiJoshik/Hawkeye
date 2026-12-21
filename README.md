@@ -33,7 +33,7 @@ Press any button on screen from the keyboard.
    Only what is actually visible counts: a window fully covered by others is skipped, and so is
    a control whose center is under another window. Matches are ordered:
    1. **visible text**: words drawn on screen, from a control's title or caption, or read by
-      macOS's built-in OCR (Vision) on every Return, which also catches PDFs, canvases, images
+      macOS's built-in OCR (Vision) while you type, which also catches PDFs, canvases, images
       and unlabelled web pages. OCR text on a button or link becomes that control.
    2. **icons**, known only by their accessibility label (what VoiceOver calls an icon-only
       button) or their tooltip. An icon whose label OCR also reads on screen counts as text.
@@ -149,12 +149,16 @@ swift test                                  # double-tap detector, matching, OCR
   center is covered by a window in front are dropped.
 - **Menus**: the frontmost app's `AXMenuBar` is walked through submenus; enabled items whose
   titles match become targets, highlighted on their menu-bar title.
-- **OCR** (`ScreenText.swift`): each display is captured with ScreenCaptureKit (without
-  Hawkeye's own windows) and read with `VNRecognizeTextRequest`. Each occurrence is boxed at the
-  word and assigned to the frontmost window under it. The element under the word is looked up
-  (`AXUIElementCopyElementAtPosition`); if a button, link or row hugging the word contains it,
-  the hit becomes that control (and a control already found by label is promoted to text).
-  Otherwise it stays text and is clicked. It runs alongside the accessibility walk (0.4–1 s).
+- **OCR** (`ScreenText.swift`, `OCRCache.swift`): opening search starts Vision recognition in
+  the background. Query edits check for changes at most twice a second. There is no idle polling.
+  ScreenCaptureKit excludes Hawkeye and the cursor. Return captures the current region alongside
+  the Accessibility walk and compares its pixels and geometry with the previous capture for each
+  display. Unchanged captures reuse the Vision candidates or join recognition already in progress.
+  Even a small change, such as a blinking caret, can require fresh recognition for that display.
+- **Query matching**: Vision candidates keep the text and geometry needed to locate each matching
+  substring. The window list and AX hit tests are fresh for each search. A word on a button, link
+  or row can resolve to the control, promoting an icon match to visible text. Scrolling, changing
+  scope or mode, pressing a target and closing the overlay invalidate the OCR cache.
 - **⌘⇧ arrows** (`Nav` in `Search.swift`): on the first press the window is walked once more
   for every visible control. The pick prefers controls in line with the current one (same row
   for ←/→, same column for ↑/↓), then the nearest center.
@@ -172,8 +176,9 @@ swift test                                  # double-tap detector, matching, OCR
   wraps another, or is mostly split into areas, gives way to them. The arrow keys post small pixel
   scroll-wheel steps at the area, marked so the tap lets them through.
 - **Press** (`Press.swift`): menu commands get `AXPress` without opening the menu; controls are
-  raised if behind, then pressed (text fields focused, rows clicked); OCR text is clicked after
-  bringing its app forward.
+  raised if behind, then pressed (text fields focused, rows clicked). For standalone OCR text,
+  Hawkeye brings the app forward and checks the word's pixels again before clicking. If verification
+  fails, the query stays available for another Return.
 
 - **⌘Tab** (`Switcher.swift`): macOS's switcher is symbolic hot keys 1 and 2 (⌘Tab, ⌘⇧Tab),
   turned off with the private `CGSSetSymbolicHotKeyEnabled`, as app switchers like AltTab do, so
@@ -208,4 +213,6 @@ swift test                                  # double-tap detector, matching, OCR
 - ⌃⌘S is Show/Hide Sidebar in some apps (Finder, Mail, Notes, OrbStack, cmux). While Hawkeye
   runs it takes the shortcut; the View menu command still works.
 - Sliders and steppers aren't in the clickable elements: clicking their middle would change them.
-- Labels are read locally to find matches and are never stored or sent anywhere.
+- Recognition runs locally. The OCR cache holds Vision candidates and pixel fingerprints in
+  memory during search. Hawkeye does not write captures or recognized labels to disk or send
+  them to a server.
