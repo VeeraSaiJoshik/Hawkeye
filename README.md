@@ -145,8 +145,8 @@ swift test                                  # double-tap detector, matching, OCR
   window z-order with the frontmost app's focused window first, and streams results per window.
   Text inside a button or link counts for that control. Each match records whether it came from
   drawn text (title, value, placeholder, static text) or only from an accessibility label or
-  tooltip (icon). Windows with no uncovered point on a 7×7 grid are skipped, and matches whose
-  center is covered by a window in front are dropped.
+  tooltip (icon). Window frames are clipped to the displays and the windows above them are
+  subtracted. Fully covered windows and matches whose centers are covered are skipped.
 - **Menus**: the frontmost app's `AXMenuBar` is walked through submenus; enabled items whose
   titles match become targets, highlighted on their menu-bar title.
 - **OCR** (`ScreenText.swift`, `OCRCache.swift`): opening search starts Vision recognition in

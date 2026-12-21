@@ -153,6 +153,24 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct NavTests {
+    @Test func aNarrowWindowEdgeIsSelectableUntilFullyCovered() {
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let left = CGRect(x: 0, y: 0, width: 500, height: 800)
+        let right = left.offsetBy(dx: 505, dy: 0)
+        #expect(Walker.exposedPart(of: screen, on: [screen], behind: [left, right])
+                == CGRect(x: 500, y: 0, width: 5, height: 800))
+        #expect(Walker.exposedPart(of: screen, on: [screen], behind: [left, right.offsetBy(dx: -5, dy: 0)]) == nil)
+    }
+
+    @Test func visibilityClipsToDisplaysAndExcludesTheGapBetweenThem() {
+        let left = CGRect(x: -900, y: 0, width: 800, height: 600)
+        let right = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let spanning = CGRect(x: -300, y: 400, width: 600, height: 400)
+        #expect(Walker.exposedPart(of: spanning, on: [left, right], behind: [right])
+                == CGRect(x: -300, y: 400, width: 200, height: 200))
+        #expect(Walker.exposedPart(of: spanning, on: [left, right], behind: [left, right]) == nil)
+    }
+
     /// A 3×3 grid of 40×20 buttons, 60 apart.
     private let grid = (0..<9).map { CGRect(x: 60 * ($0 % 3), y: 60 * ($0 / 3), width: 40, height: 20) }
 

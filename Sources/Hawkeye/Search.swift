@@ -296,6 +296,8 @@ final class Walker {
         let pid: pid_t
         let appName: String
         let frame: CGRect
+        /// A visible piece of this window, even when its center is behind another window.
+        let exposed: CGRect
         let rank: Int
         let cgIndex: Int
         /// The frontmost app's focused window: the one being worked in.
@@ -384,13 +386,14 @@ final class Walker {
                       }) else { continue } // minimized, hidden, or on another Space
                 used.insert(match.index)
                 // A window buried under others shows nothing to press.
-                guard showsAnything(frame, cgIndex: match.index) else { continue }
+                let covers = cgFrames.prefix { $0.index < match.index }.map(\.frame)
+                guard let exposed = Self.exposedPart(of: frame, on: displays, behind: covers) else { continue }
                 var rank = match.index
                 let isFocused = pid == front && focused.map { CFEqual($0, window) } == true
                 if pid == front { rank -= 100_000 }
                 if isFocused { rank -= 100_000 }
                 result.append(Window(element: window, pid: pid, appName: name, frame: frame,
-                                     rank: rank, cgIndex: match.index, focused: isFocused))
+                                     exposed: exposed, rank: rank, cgIndex: match.index, focused: isFocused))
             }
         }
         return result.sorted { $0.rank < $1.rank }
@@ -415,17 +418,33 @@ final class Walker {
             && !cgFrames.contains { $0.index < cgIndex && $0.frame.contains(point) }
     }
 
-    /// Samples a grid over the window: false when every point is covered or off screen.
-    private func showsAnything(_ frame: CGRect, cgIndex: Int) -> Bool {
-        let steps = 7
-        for i in 0..<steps {
-            for j in 0..<steps {
-                let point = CGPoint(x: frame.minX + frame.width * (CGFloat(i) + 0.5) / CGFloat(steps),
-                                    y: frame.minY + frame.height * (CGFloat(j) + 0.5) / CGFloat(steps))
-                if visible(point, cgIndex: cgIndex) { return true }
+    /// Subtract the windows in front from the on-display parts of a window. Sampling
+    /// misses thin exposed edges. The largest remaining piece is a useful navigation anchor.
+    static func exposedPart(of frame: CGRect, on displays: [CGRect], behind covers: [CGRect]) -> CGRect? {
+        var parts = displays.map { frame.intersection($0) }.filter { !$0.isEmpty }
+        for cover in covers where frame.intersects(cover) {
+            var next: [CGRect] = []
+            for part in parts {
+                let cut = part.intersection(cover)
+                if cut.isEmpty { next.append(part); continue }
+                // Top and bottom strips span the full width. Left and right fill the middle.
+                if cut.minY > part.minY {
+                    next.append(CGRect(x: part.minX, y: part.minY, width: part.width, height: cut.minY - part.minY))
+                }
+                if cut.maxY < part.maxY {
+                    next.append(CGRect(x: part.minX, y: cut.maxY, width: part.width, height: part.maxY - cut.maxY))
+                }
+                if cut.minX > part.minX {
+                    next.append(CGRect(x: part.minX, y: cut.minY, width: cut.minX - part.minX, height: cut.height))
+                }
+                if cut.maxX < part.maxX {
+                    next.append(CGRect(x: cut.maxX, y: cut.minY, width: part.maxX - cut.maxX, height: cut.height))
+                }
             }
+            parts = next
+            if parts.isEmpty { return nil }
         }
-        return false
+        return parts.max { $0.width * $0.height < $1.width * $1.height }
     }
 
     private func walk(_ element: AXUIElement, depth: Int, clip: CGRect, scroller: CGRect?, ancestor: Ancestor?,
