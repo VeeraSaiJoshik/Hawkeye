@@ -88,6 +88,16 @@ manager, Terminal's Secure Keyboard Entry), Hawkeye can't see keys, so macOS's �
 until it's off. If ⌘Tab ever stays dead, run
 `/Applications/Hawkeye.app/Contents/MacOS/Hawkeye --restore-cmd-tab`.
 
+## Mouse time
+
+While Hawkeye runs, it counts the seconds you use the mouse or trackpad (moving, clicking,
+scrolling) against the seconds you use the keyboard or mouse at all. Today's share sits beside
+the menu bar icon (**Show Today's Mouse Share in the Menu Bar** turns it off), and the menu
+shows today, the last 7 days and the total. A second counts once however many events fall in
+it, and time away from the computer doesn't count. Clicks and scrolls Hawkeye makes for you
+don't count as mouse use. Only the per-day counts are kept, in Hawkeye's preferences, saved
+every 30 s and on quit; `Hawkeye --mouse-stats` prints them.
+
 ## Build and run
 
 ```sh
@@ -188,6 +198,9 @@ swift test                                  # double-tap detector, matching, OCR
   Hawkeye brings the app forward and checks the word's pixels again before clicking. If verification
   fails, the query stays available for another Return.
 
+- **Mouse time** (`MouseTime.swift`): a second, listen-only event tap sees pointer movement,
+  clicks and scrolls without ever holding them up, and skips events carrying Hawkeye's marker.
+  Key presses come from the main tap. Counts are bucketed by whole seconds of uptime.
 - **⌘⇧Tab** (`Controller.swift`, `Search.swift`): the picker keeps one AX reference per visible
   window. Arrow navigation uses the largest uncovered piece of each window, while the ring shows
   the full frame. After Return, Hawkeye checks the frontmost app and its focused AX window before

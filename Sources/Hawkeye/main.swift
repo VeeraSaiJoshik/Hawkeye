@@ -13,6 +13,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "replaceCommandTab") }
     }
     var statusItem: NSStatusItem!
+    let mouseTime = MouseTime()
+    var mouseToday: NSMenuItem!
+    var mouseWeek: NSMenuItem!
+    var mouseAll: NSMenuItem!
+    var mouseInMenuBar: NSMenuItem!
+    var mouseTitle: Timer?
+    /// Today's mouse share beside the menu bar icon, on unless turned off in the menu.
+    var showsMouseShare: Bool {
+        get { UserDefaults.standard.object(forKey: "showMouseShare") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "showMouseShare") }
+    }
     var access: NSMenuItem!
     var screen: NSMenuItem!
     var poll: Timer?
@@ -37,6 +48,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for title in ["⌘⇧Tab: choose a visible window to search", "Triple tap ⌘: arrow through clickable elements", "⌃⌘S: arrow through scrollable areas"] {
             menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
         }
+        menu.addItem(.separator())
+        mouseToday = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
+        mouseWeek = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
+        mouseAll = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
+        for item in [mouseToday, mouseWeek, mouseAll] { item?.isEnabled = false }
+        mouseInMenuBar = menu.addItem(withTitle: "Show Today's Mouse Share in the Menu Bar",
+                                      action: #selector(toggleMouseShare), keyEquivalent: "")
+        mouseInMenuBar.target = self
         menu.addItem(.separator())
         access = menu.addItem(withTitle: "", action: #selector(requestAccess), keyEquivalent: "")
         access.target = self
@@ -118,12 +137,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let demoModes: [String: Model.Mode] = ["scroll": .scroll, "click": .click, "windows": .windows]
 
     private func startWhenTrusted() {
-        if AXIsProcessTrusted() && controller.tap.start() { return applyCommandTab() }
+        if AXIsProcessTrusted() && controller.tap.start() { startMouseTime(); return applyCommandTab() }
         controller.tap.watchWithoutAccess()
         poll?.invalidate()
         poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
             guard let self, AXIsProcessTrusted(), self.controller.tap.start() else { return }
             timer.invalidate()
+            self.startMouseTime()
             self.applyCommandTab()
             self.controller.accessibilityGranted()
         }
@@ -151,12 +171,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Counts mouse seconds against keyboard-and-mouse seconds while Hawkeye runs.
+    private func startMouseTime() {
+        controller.tap.onKeyInput = { [weak self] in self?.mouseTime.keyPressed() }
+        mouseTime.start()
+        mouseTitle?.invalidate()
+        mouseTitle = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.showMouseShare() }
+        showMouseShare()
+    }
+
+    private func showMouseShare() {
+        let today = mouseTime.today
+        let title = showsMouseShare && today.active > 0 ? " \(today.share)" : ""
+        if statusItem.button?.title != title { statusItem.button?.title = title }
+        statusItem.button?.imagePosition = .imageLeading
+        statusItem.button?.toolTip = "Hawkeye: double tap ⌘ for this window, hold ⌘ for the whole screen\n"
+            + "Mouse today: \(InputTally.duration(today.mouse)), \(today.share) of the time you used the keyboard or mouse"
+    }
+
+    @objc func toggleMouseShare() {
+        showsMouseShare.toggle()
+        showMouseShare()
+    }
+
+    private func describe(_ tally: InputTally, _ when: String) -> String {
+        tally.active == 0 ? "Mouse \(when): nothing yet"
+            : "Mouse \(when): \(InputTally.duration(tally.mouse)) · \(tally.share) of active time"
+    }
+
     @objc func toggleCommandTab() {
         wantsCommandTab.toggle()
         applyCommandTab()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        mouseTime.save()
         SystemSwitcher.restore()
     }
 
@@ -170,6 +219,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         screen.title = recording ? "Screen Recording granted (OCR on)" : "Allow Screen Recording for OCR…"
         screen.isEnabled = !recording
         commandTab.state = wantsCommandTab ? .on : .off
+        mouseToday.title = describe(mouseTime.today, "today")
+        mouseWeek.title = describe(mouseTime.week, "in the last 7 days")
+        let since = mouseTime.firstDay.flatMap { Self.since($0) } ?? "so far"
+        mouseAll.title = describe(mouseTime.ledger.allTime, since)
+        mouseInMenuBar.state = showsMouseShare ? .on : .off
+    }
+
+    /// "2026-12-22" → "since Dec 22".
+    private static func since(_ day: String) -> String? {
+        let parse = DateFormatter()
+        parse.dateFormat = "yyyy-MM-dd"
+        guard let date = parse.date(from: day) else { return nil }
+        let show = DateFormatter()
+        show.setLocalizedDateFormatFromTemplate("MMMd")
+        return "since \(show.string(from: date))"
     }
 
     @objc func requestScreen() { Permissions.requestScreenRecording() }
@@ -281,6 +345,18 @@ func areas() -> Never {
     exit(0)
 }
 
+/// `Hawkeye --mouse-stats`: the mouse-time counts the running app last saved (every 30 s).
+func mouseStats() -> Never {
+    let ledger = MouseTime().ledger
+    for day in ledger.days.keys.sorted() {
+        let t = ledger.days[day]!
+        print("\(day)  mouse \(InputTally.duration(t.mouse))  of \(InputTally.duration(t.active)) active  (\(t.share))")
+    }
+    let all = ledger.allTime
+    print("all    mouse \(InputTally.duration(all.mouse))  of \(InputTally.duration(all.active)) active  (\(all.share))")
+    exit(0)
+}
+
 let arguments = CommandLine.arguments
 if let i = arguments.firstIndex(of: "--watch-cmd-tab"), i + 1 < arguments.count, let pid = pid_t(arguments[i + 1]) {
     SystemSwitcher.watch(pid)
@@ -294,6 +370,7 @@ if arguments.contains("--restore-cmd-tab") {
 if let i = arguments.firstIndex(of: "--dump"), i + 1 < arguments.count { dump(arguments[i + 1]) }
 if arguments.contains("--controls") { controls() }
 if arguments.contains("--areas") { areas() }
+if arguments.contains("--mouse-stats") { mouseStats() }
 
 let app = NSApplication.shared
 let delegate = AppDelegate()

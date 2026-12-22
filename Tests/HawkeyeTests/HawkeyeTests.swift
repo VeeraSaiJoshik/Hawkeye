@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import Hawkeye
 
@@ -300,5 +301,36 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
     @Test func windowGridsStaySquareish() {
         #expect([1, 2, 3, 4, 5, 9, 12].map { GridNav.columns(count: $0, windows: true) } == [1, 2, 3, 2, 3, 3, 4])
         #expect(GridNav.columns(count: 14, windows: false) == 8)
+    }
+}
+
+@Suite struct MouseTimeTests {
+    @Test func eachSecondCountsOnceAndKeysCountOnlyAsActiveTime() {
+        var ledger = MouseLedger()
+        // A mouse moving through seconds 10 and 11 (many events each), a key in 11, then keys alone in 15.
+        for second in [10, 10, 10, 11, 11] { ledger.record(mouse: true, second: second, day: "d") }
+        ledger.record(mouse: false, second: 11, day: "d")
+        ledger.record(mouse: false, second: 15, day: "d")
+        ledger.record(mouse: false, second: 15, day: "d")
+        #expect(ledger.days["d"] == InputTally(mouse: 2, active: 3)) // the idle gap adds nothing
+        // A key then the mouse in the same second: the mouse still counts.
+        ledger.record(mouse: false, second: 20, day: "d")
+        ledger.record(mouse: true, second: 20, day: "d")
+        #expect(ledger.days["d"] == InputTally(mouse: 3, active: 4))
+        // A new day keeps its own count, and the totals survive saving (without the last seconds).
+        ledger.record(mouse: true, second: 21, day: "e")
+        let saved = try! JSONDecoder().decode(MouseLedger.self, from: JSONEncoder().encode(ledger))
+        #expect(saved.days == ledger.days)
+        #expect(saved.total(["d", "e", "missing"]) == InputTally(mouse: 4, active: 5))
+    }
+
+    @Test func sharesAndDurationsReadWell() {
+        #expect(InputTally(mouse: 0, active: 0).share == "–")
+        #expect(InputTally(mouse: 0, active: 50).share == "0%")
+        #expect(InputTally(mouse: 1, active: 500).share == "<1%")
+        #expect(InputTally(mouse: 6, active: 100).share == "6%")
+        #expect(InputTally.duration(45) == "45 s")
+        #expect(InputTally.duration(161) == "2 min 41 s")
+        #expect(InputTally.duration(3_900) == "1 h 5 min")
     }
 }

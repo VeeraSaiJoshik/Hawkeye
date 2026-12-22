@@ -39,6 +39,8 @@ final class KeyTap {
     /// ⌃⌘S (scrollable areas) or a triple tap of ⌘ (clickable elements), whether or not Hawkeye is
     /// open. The triple tap's first two taps have already opened it.
     var onEnter: (Model.Mode) -> Void = { _ in }
+    /// Any key press or modifier change by the user (not Hawkeye's own), for the mouse-time count.
+    var onKeyInput: () -> Void = {}
     /// True while something is highlighted, so plain arrow keys move between the highlights
     /// instead of reaching the app.
     var takesArrows: () -> Bool = { false }
@@ -121,6 +123,7 @@ final class KeyTap {
             return pass
         }
         if event.getIntegerValueField(.eventSourceUserData) == Self.marker { return pass }
+        if type == .keyDown || type == .flagsChanged { onKeyInput() }
         switch type {
         case .flagsChanged:
             let flags = event.flags
