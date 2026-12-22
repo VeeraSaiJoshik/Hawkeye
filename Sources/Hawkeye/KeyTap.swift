@@ -39,6 +39,8 @@ final class KeyTap {
     /// ⌃⌘S (scrollable areas) or a triple tap of ⌘ (clickable elements), whether or not Hawkeye is
     /// open. The triple tap's first two taps have already opened it.
     var onEnter: (Model.Mode) -> Void = { _ in }
+    /// ⌃⌘ + an arrow key: focus the nearest visible window that way, whether or not Hawkeye is open.
+    var onFocus: (Nav.Direction) -> Void = { _ in }
     /// Any key press or modifier change by the user (not Hawkeye's own), for the mouse-time count.
     var onKeyInput: () -> Void = {}
     /// True while something is highlighted, so plain arrow keys move between the highlights
@@ -166,6 +168,16 @@ final class KeyTap {
             }
             return nil
         }
+        // The app grid owns the arrows while ⌘ is held, and the open window picker moves its ring.
+        if down && switching != .apps && !(capturing && choosingWindow()), let direction = Self.focusDirection(code, event) {
+            eaten.insert(code)
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                if switching == .windows { onSwitch(.cancel) }
+                if capturing { onCommand(.cancel) }
+                onFocus(direction)
+            }
+            return nil
+        }
         if down, let taken = switchKey(code, event) { return taken ? nil : pass }
         if down && !capturing && escapeUntil > 0 {
             let second = code == 53 && ProcessInfo.processInfo.systemUptime < escapeUntil
@@ -184,6 +196,13 @@ final class KeyTap {
         guard event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]) == [.maskCommand, .maskControl]
         else { return false }
         return NSEvent(cgEvent: event)?.charactersIgnoringModifiers?.lowercased() == "s"
+    }
+
+    /// ⌃⌘ + an arrow key. Arrow events also carry the numeric-pad and fn flags, so only these four count.
+    private static func focusDirection(_ code: Int, _ event: CGEvent) -> Nav.Direction? {
+        guard event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]) == [.maskCommand, .maskControl]
+        else { return nil }
+        return [123: .left, 124: .right, 125: .down, 126: .up][code]
     }
 
     /// ⌘Tab and the switcher's keys. True: the key is taken. False: it goes on to the app.

@@ -30,10 +30,14 @@ final class Controller {
     private var refreshing: DispatchWorkItem?
     /// True while an arrow key at the edge of the page scrolls it to find more.
     private var reaching = false
+    /// ⌃⌘ + arrow presses waiting for the window before them to come forward.
+    private var focusQueue: [Nav.Direction] = []
+    private var focusing = false
 
     init() {
         tap.onActivate = { [weak self] scope in self?.activate(scope) }
         tap.onCommand = { [weak self] command in self?.handle(command) }
+        tap.onFocus = { [weak self] direction in self?.focusWindow(direction) }
         tap.onEnter = { [weak self] mode in
             guard let self, self.ready() else { return }
             self.enter(mode)
@@ -157,6 +161,30 @@ final class Controller {
             guard let self, self.collecting == token, self.isOpen, self.model.mode == .scroll else { return }
             self.model.searching = false
             self.showAreas(found)
+        }
+    }
+
+    /// ⌃⌘ + arrow: focus the nearest visible window that way, straight away, without opening
+    /// Hawkeye. It needs only Accessibility, which the tap already has. Bringing a window forward
+    /// takes a moment, so quick presses wait their turn and each starts from the last one's window.
+    func focusWindow(_ direction: Nav.Direction) {
+        guard Permissions.accessibility, focusQueue.count < 4 else { return }
+        focusQueue.append(direction)
+        if !focusing { focusNext() }
+    }
+
+    private func focusNext() {
+        guard !focusQueue.isEmpty else { focusing = false; return }
+        focusing = true
+        let direction = focusQueue.removeFirst()
+        search.window(direction) { [weak self] target in
+            guard let self else { return }
+            guard let target else { return self.focusNext() } // nothing that way
+            // Off the main thread: bringing an app forward waits on the main queue.
+            Task { @MainActor [weak self] in
+                _ = await Presser.focusWindow(target)
+                self?.focusNext()
+            }
         }
     }
 

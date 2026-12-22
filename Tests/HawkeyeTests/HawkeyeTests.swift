@@ -288,6 +288,30 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(commands == [.move(.right), .submit])
     }
 
+    @Test func controlCommandArrowsFocusWindowsButLeaveThePickerAndOtherArrowsAlone() throws {
+        let tap = KeyTap()
+        var focus: [Nav.Direction] = []
+        var commands: [KeyCommand] = []
+        tap.onFocus = { focus.append($0) }
+        tap.onCommand = { commands.append($0) }
+        let right = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 124, keyDown: true))
+        right.flags = [.maskControl, .maskCommand, .maskNumericPad, .maskSecondaryFn]
+        #expect(tap.receive(.keyDown, right) == nil)
+        right.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        #expect(tap.receive(.keyDown, right) == nil) // held: taken, but focuses once
+        right.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        right.flags = [.maskCommand, .maskShift]
+        #expect(tap.receive(.keyDown, right) != nil) // ⌘⇧→ selects text in the app
+        // Open Hawkeye steps aside; the open window picker moves its ring instead.
+        right.flags = [.maskControl, .maskCommand]
+        tap.capturing = true
+        _ = tap.receive(.keyDown, right)
+        tap.choosingWindow = { true }
+        _ = tap.receive(.keyDown, right)
+        #expect(focus == [.right, .right])
+        #expect(commands == [.cancel, .move(.right)])
+    }
+
     @Test func arrowsWrapSidewaysAndStopAtTopAndBottom() {
         // 7 tiles in rows of 3:  0 1 2 / 3 4 5 / 6
         #expect(GridNav.move(2, count: 7, columns: 3, .right) == 3)

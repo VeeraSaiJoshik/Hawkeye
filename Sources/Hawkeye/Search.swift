@@ -858,16 +858,40 @@ final class Search {
     /// of one app separate and retain the AX reference so Return raises the exact one.
     func visibleWindows(done: @escaping ([Target]) -> Void) {
         queue.async {
-            let targets = Walker(query: "").windows(.screen).compactMap { window -> Target? in
-                guard Walker.attribute(window.element, "AXMinimized") as? Bool != true else { return nil }
-                let title = Walker.attribute(window.element, "AXTitle") as? String ?? ""
-                return Target(element: window.element, window: window.element, pid: window.pid,
-                              appName: window.appName, label: title.isEmpty ? window.appName : title,
-                              role: "AXWindow", frame: window.frame, rank: window.rank, quality: 0,
-                              kind: .window, detail: title.isEmpty ? "Window" : window.appName, exposed: window.exposed)
-            }
+            let targets = Self.unminimizedWindows().map(Self.windowTarget)
             DispatchQueue.main.async { done(targets) }
         }
+    }
+
+    /// ⌃⌘ + arrow: the visible window that way from the focused one, by the same exposed pieces
+    /// ⌘⇧Tab moves between. With no focused window (the desktop, say), the front app's first
+    /// window is the start, else the frontmost window is the answer. Nil when nothing lies that way.
+    func window(_ direction: Nav.Direction, done: @escaping (Target?) -> Void) {
+        queue.async {
+            let windows = Self.unminimizedWindows()
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let next: Walker.Window?
+            if let current = windows.firstIndex(where: \.focused) ?? (windows.first?.pid == front ? 0 : nil) {
+                next = Nav.links(windows.map(\.exposed))[current][direction.rawValue].map { windows[$0] }
+            } else {
+                next = windows.first
+            }
+            let target = next.map(Self.windowTarget)
+            DispatchQueue.main.async { done(target) }
+        }
+    }
+
+    private static func unminimizedWindows() -> [Walker.Window] {
+        Walker(query: "").windows(.screen).filter { Walker.attribute($0.element, "AXMinimized") as? Bool != true }
+    }
+
+    /// Keeps the AX window, so focusing raises that exact window even among one app's windows.
+    private static func windowTarget(_ window: Walker.Window) -> Target {
+        let title = Walker.attribute(window.element, "AXTitle") as? String ?? ""
+        return Target(element: window.element, window: window.element, pid: window.pid,
+                      appName: window.appName, label: title.isEmpty ? window.appName : title,
+                      role: "AXWindow", frame: window.frame, rank: window.rank, quality: 0,
+                      kind: .window, detail: title.isEmpty ? "Window" : window.appName, exposed: window.exposed)
     }
 
     /// The front app's focused window, every visible control in it, and where to start moving

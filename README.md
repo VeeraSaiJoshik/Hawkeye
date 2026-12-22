@@ -69,6 +69,10 @@ Release the keys and use **arrows** to move the ring between windows in their de
 A partially covered window is eligible, even if only a narrow strip is visible. Minimized and
 fully covered windows are excluded.
 
+**Hold ⌃⌘ and press an arrow** to focus the nearest visible window that way, straight away, with
+no picker and no Return. Keep holding and press again to go on. It uses the same visible windows
+as ⌘⇧Tab, and works whether or not Hawkeye is open (an open Hawkeye closes first).
+
 With **Replace ⌘Tab** enabled, Hawkeye also replaces macOS's app switcher.
 
 - **Hold ⌘ and press Tab**: a grid of your apps, most recently used first, with the previous app
@@ -206,6 +210,9 @@ swift test                                  # double-tap detector, matching, OCR
   window. Arrow navigation uses the largest uncovered piece of each window, while the ring shows
   the full frame. After Return, Hawkeye checks the frontmost app and its focused AX window before
   starting window search. If focus fails, the picker refreshes.
+- **⌃⌘ + arrow** (`KeyTap.swift`, `Controller.swift`, `Search.swift`): the same windows and
+  arrow links as the picker, starting from the frontmost app's focused window. Each press waits
+  for the previous window to come forward, so quick presses chain from window to window.
 - **⌘Tab** (`Switcher.swift`): macOS's switcher is symbolic hot keys 1 and 2 (⌘Tab, ⌘⇧Tab),
   turned off with the private `CGSSetSymbolicHotKeyEnabled`, as app switchers like AltTab do, so
   ⌘Tab reaches the event tap. Apps are ordered by last activation (seeded from window z-order).
@@ -236,6 +243,8 @@ swift test                                  # double-tap detector, matching, OCR
 - The window grid lists windows on the current Space only (and minimized ones); windows on
   other Spaces or behind a full-screen app aren't shown. ⌘Tab's app grid lists every app.
 - ⌘Tab replacement uses private macOS calls, which a future macOS could change.
+- ⌃⌘ + arrow keys are taken in every app while Hawkeye runs (Xcode, for one, uses them to go
+  back and forward). Fully covered windows can't be reached.
 - ⌃⌘S is Show/Hide Sidebar in some apps (Finder, Mail, Notes, OrbStack, cmux). While Hawkeye
   runs it takes the shortcut; the View menu command still works.
 - Sliders and steppers aren't in the clickable elements: clicking their middle would change them.
