@@ -34,7 +34,10 @@ final class Controller {
     init() {
         tap.onActivate = { [weak self] scope in self?.activate(scope) }
         tap.onCommand = { [weak self] command in self?.handle(command) }
-        tap.onEnter = { [weak self] mode in self?.enter(mode) }
+        tap.onEnter = { [weak self] mode in
+            guard let self, self.ready() else { return }
+            self.enter(mode)
+        }
         tap.choosingWindow = { [weak self] in self?.model.mode == .windows }
         tap.takesArrows = { [weak self] in
             guard let self else { return false }
@@ -48,50 +51,61 @@ final class Controller {
         guard model.phase == .targeting, model.mode != .scroll || model.locked, let target = model.current?.target, target.kind == .scroll else { return nil }
         return target
     }
-    /// Screen Recording is asked for once per launch, not on every double tap.
-    private var askedForScreen = false
-    /// Set when the double tap asked for Accessibility, so Screen Recording is asked for next.
+    /// Set when Hawkeye asked for Accessibility, so Screen Recording is asked for as soon as it comes on.
     private(set) var settingUp = false
 
     /// The query that was open when Esc closed Hawkeye, for a second Esc to search again with.
     private var closedQuery = ""
 
-    /// The ⌘ double tap (`.window`) or long hold (`.screen`). Missing permissions are asked for
-    /// first: Accessibility (without it nothing works), then Screen Recording (no OCR without it).
+    /// The ⌘ double tap (`.window`) or long hold (`.screen`). Opens only once every permission is on.
     func activate(_ scope: Search.Scope) {
+        guard ready() else { return }
+        open(scope)
+    }
+
+    /// Asks for the first missing permission, every time Hawkeye is activated without it:
+    /// Accessibility (without it nothing works), then Screen Recording (no OCR without it).
+    /// Hawkeye doesn't open meanwhile: the Settings pane comes to the front, so a window search
+    /// would land in it, and the overlay would hold the keyboard while the switch is turned on.
+    private func ready() -> Bool {
         guard Permissions.accessibility, tap.running else {
             settingUp = true
             notice("Turn on Hawkeye in Accessibility")
             Permissions.requestAccessibility()
-            return
+            return false
         }
-        open(scope)
-        askForScreenRecording()
+        guard Permissions.screenRecording else {
+            // macOS reports a new grant only to a fresh launch, so this shows until a relaunch.
+            notice("Turn on Screen Recording, then relaunch")
+            Permissions.requestScreenRecording()
+            return false
+        }
+        return true
     }
 
     /// After Accessibility comes on: continue with Screen Recording if it is missing.
     func accessibilityGranted() {
         guard settingUp else { return }
         settingUp = false
-        askForScreenRecording()
-    }
-
-    private func askForScreenRecording() {
-        guard !Permissions.screenRecording, !askedForScreen else { return }
-        askedForScreen = true
-        if isOpen { model.message = "OCR needs Screen Recording" }
+        guard !Permissions.screenRecording else { return }
+        notice("Turn on Screen Recording, then relaunch")
         Permissions.requestScreenRecording()
     }
 
     /// A bubble with one line of text that closes by itself, for when Hawkeye can't run yet.
+    /// A bubble already showing a notice takes the new text.
     private func notice(_ text: String) {
-        guard !isOpen else { return }
-        closing?.cancel()
-        model.begin(on: NSScreen.main ?? NSScreen.screens[0])
-        model.notice = text
-        overlay.show(model)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [model] in
-            if model.phase == .emerging { model.phase = .typing }
+        if isOpen {
+            guard model.notice != nil else { return }
+            model.notice = text
+        } else {
+            closing?.cancel()
+            model.begin(on: NSScreen.main ?? NSScreen.screens[0])
+            model.notice = text
+            overlay.show(model)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [model] in
+                if model.phase == .emerging { model.phase = .typing }
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
             guard let self, self.model.notice == text, self.isOpen else { return }
@@ -195,7 +209,6 @@ final class Controller {
             self.model.phase = .typing
             self.model.query = query
             self.search.prepareOCR(.window)
-            self.askForScreenRecording()
         }
     }
 

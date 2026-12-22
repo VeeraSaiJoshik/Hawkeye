@@ -250,10 +250,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openHawkeye() {
-        // Without the tap, Esc and clicks would never reach Hawkeye and the overlay would stick.
-        guard controller.tap.running else { return requestAccess() }
-        // Let the menu close first so the frontmost app is the one you were using.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.controller.open(.screen) }
+        // Let the menu close first so the frontmost app is the one you were using. Like the ⌘
+        // double tap, it asks for any missing permission instead of opening.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.controller.activate(.screen) }
     }
 
     @objc func requestAccess() { Permissions.requestAccessibility() }

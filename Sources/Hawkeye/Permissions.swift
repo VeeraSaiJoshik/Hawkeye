@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 
 /// The two permissions Hawkeye needs. An app can't switch them on itself, so Hawkeye asks
-/// macOS for them and opens the right System Settings pane when the ⌘ double tap needs them.
+/// macOS for them and opens the right System Settings pane each time Hawkeye is activated without them.
 enum Permissions {
     /// To watch the keyboard and press controls.
     static var accessibility: Bool { AXIsProcessTrusted() }

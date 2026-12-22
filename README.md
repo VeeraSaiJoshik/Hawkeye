@@ -106,14 +106,15 @@ open /Applications/Hawkeye.app
 ```
 
 Hawkeye needs two permissions in System Settings → Privacy & Security. It doesn't ask at launch:
-double tap ⌘ and it asks for whatever is missing. It shows "Turn on Hawkeye in Accessibility",
-raises the macOS prompt and opens the pane. Once Accessibility is on, it goes straight on to
-Screen Recording. Until Accessibility is granted, Hawkeye can't use an event tap, so it reads the
-⌘ key state about 60 times a second instead, which needs no permission.
+it asks every time it is activated (double tap or hold of ⌘, triple tap, ⌃⌘S, ⌘⇧Tab, or Open
+Hawkeye in the menu) while either is missing, and opens only once both are on. It shows "Turn on
+Hawkeye in Accessibility", raises the macOS prompt and opens the pane. Once Accessibility is on, it
+goes straight on to Screen Recording. Until Accessibility is granted, Hawkeye can't use an event
+tap, so it reads the ⌘ key state about 60 times a second instead, which needs no permission.
 - **Accessibility**, to see the keyboard and press controls. Hawkeye starts as soon as it's on.
 - **Screen & System Audio Recording**, for the OCR pass. macOS only applies this grant to a
-  fresh launch, so choose **Relaunch Hawkeye** in the menu bar icon after turning it on. Without
-  it Hawkeye still works, without OCR matches; the menu shows whether OCR is on.
+  fresh launch, so choose **Quit & Reopen** when macOS offers it, or **Relaunch Hawkeye** in the
+  menu bar icon. Until then Hawkeye keeps showing "Turn on Screen Recording, then relaunch".
 
 Both are granted once and survive restarts and rebuilds. macOS ties a grant to the app's
 signature, so `build.sh` signs with an Apple Development certificate (free, from Xcode → Settings
