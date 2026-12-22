@@ -312,6 +312,25 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(commands == [.cancel, .move(.right)])
     }
 
+    @Test func holdingControlCommandPeeksUntilReleasedOrUsedForAnotherShortcut() throws {
+        let tap = KeyTap()
+        var peeks: [KeyTap.Peek] = []
+        tap.onPeek = { peeks.append($0) }
+        let flags = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 59, keyDown: true))
+        flags.flags = [.maskControl, .maskCommand]
+        _ = tap.receive(.flagsChanged, flags)
+        _ = tap.receive(.flagsChanged, flags) // no change: no second hold
+        let right = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 124, keyDown: true))
+        right.flags = [.maskControl, .maskCommand]
+        _ = tap.receive(.keyDown, right) // an arrow keeps the map up
+        let q = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 12, keyDown: true))
+        q.flags = [.maskControl, .maskCommand]
+        _ = tap.receive(.keyDown, q)
+        flags.flags = [.maskControl, .maskCommand, .maskShift]
+        _ = tap.receive(.flagsChanged, flags)
+        #expect(peeks == [.hold, .other, .release])
+    }
+
     @Test func arrowsWrapSidewaysAndStopAtTopAndBottom() {
         // 7 tiles in rows of 3:  0 1 2 / 3 4 5 / 6
         #expect(GridNav.move(2, count: 7, columns: 3, .right) == 3)

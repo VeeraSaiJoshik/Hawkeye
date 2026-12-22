@@ -73,6 +73,11 @@ fully covered windows are excluded.
 no picker and no Return. Keep holding and press again to go on. It uses the same visible windows
 as ⌘⇧Tab, and works whether or not Hawkeye is open (an open Hawkeye closes first).
 
+While ⌃⌘ is held (after a moment, or at once on an arrow), every window you can switch to is
+outlined and labelled with its app and title. The active window has the glowing ring and an
+"Active" label, and each window one press away shows its arrow (⌃⌘→, say). The ring follows each
+switch; letting go of ⌃⌘, or using it for another shortcut, hides it all.
+
 With **Replace ⌘Tab** enabled, Hawkeye also replaces macOS's app switcher.
 
 - **Hold ⌘ and press Tab**: a grid of your apps, most recently used first, with the previous app
@@ -213,6 +218,8 @@ swift test                                  # double-tap detector, matching, OCR
 - **⌃⌘ + arrow** (`KeyTap.swift`, `Controller.swift`, `Search.swift`): the same windows and
   arrow links as the picker, starting from the frontmost app's focused window. Each press waits
   for the previous window to come forward, so quick presses chain from window to window.
+  The window map (`Peek.swift`) waits 0.3 s after ⌃⌘ goes down, so ⌃⌘ shortcuts don't flash it,
+  and refreshes after the last queued switch.
 - **⌘Tab** (`Switcher.swift`): macOS's switcher is symbolic hot keys 1 and 2 (⌘Tab, ⌘⇧Tab),
   turned off with the private `CGSSetSymbolicHotKeyEnabled`, as app switchers like AltTab do, so
   ⌘Tab reaches the event tap. Apps are ordered by last activation (seeded from window z-order).

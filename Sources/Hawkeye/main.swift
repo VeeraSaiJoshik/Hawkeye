@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hint.isEnabled = false
         let wide = menu.addItem(withTitle: "Hold ⌘, or esc esc: whole screen", action: nil, keyEquivalent: "")
         wide.isEnabled = false
-        for title in ["⌘⇧Tab: choose a visible window to search", "⌃⌘ + arrows: focus the visible window that way", "Triple tap ⌘: arrow through clickable elements", "⌃⌘S: arrow through scrollable areas"] {
+        for title in ["⌘⇧Tab: choose a visible window to search", "Hold ⌃⌘: see the windows; arrows focus one", "Triple tap ⌘: arrow through clickable elements", "⌃⌘S: arrow through scrollable areas"] {
             menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
         }
         menu.addItem(.separator())

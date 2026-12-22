@@ -863,21 +863,40 @@ final class Search {
         }
     }
 
-    /// ⌃⌘ + arrow: the visible window that way from the focused one, by the same exposed pieces
-    /// ⌘⇧Tab moves between. With no focused window (the desktop, say), the front app's first
-    /// window is the start, else the frontmost window is the answer. Nil when nothing lies that way.
-    func window(_ direction: Nav.Direction, done: @escaping (Target?) -> Void) {
+    /// The visible windows ⌃⌘ + arrow moves between, the one it starts from, and where each arrow
+    /// leads, by the same exposed pieces ⌘⇧Tab moves between.
+    struct WindowMap {
+        var windows: [Target] = []
+        /// The frontmost app's focused window, else its first one. Nil on the desktop, say.
+        var current: Int?
+        /// `links[window][direction.rawValue]`, nil at an edge.
+        var links: [[Int?]] = []
+
+        /// Where an arrow leads from the current window. With none, the frontmost window.
+        func next(_ direction: Nav.Direction) -> Target? {
+            guard let current else { return windows.first }
+            return links[current][direction.rawValue].map { windows[$0] }
+        }
+
+        /// The windows one arrow press reaches from the current window, and by which arrows.
+        var arrows: [Int: [Nav.Direction]] {
+            guard let current else { return [:] }
+            var arrows: [Int: [Nav.Direction]] = [:]
+            for direction in Nav.Direction.allCases {
+                if let i = links[current][direction.rawValue], i != current { arrows[i, default: []].append(direction) }
+            }
+            return arrows
+        }
+    }
+
+    func windowMap(done: @escaping (WindowMap) -> Void) {
         queue.async {
             let windows = Self.unminimizedWindows()
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            let next: Walker.Window?
-            if let current = windows.firstIndex(where: \.focused) ?? (windows.first?.pid == front ? 0 : nil) {
-                next = Nav.links(windows.map(\.exposed))[current][direction.rawValue].map { windows[$0] }
-            } else {
-                next = windows.first
-            }
-            let target = next.map(Self.windowTarget)
-            DispatchQueue.main.async { done(target) }
+            let map = WindowMap(windows: windows.map(Self.windowTarget),
+                                current: windows.firstIndex(where: \.focused) ?? (windows.first?.pid == front ? 0 : nil),
+                                links: Nav.links(windows.map(\.exposed)))
+            DispatchQueue.main.async { done(map) }
         }
     }
 

@@ -396,7 +396,7 @@ private struct Bubble: View {
 
 /// A glass frame with an open center around the control Return will press, so the control
 /// itself stays readable.
-private struct Highlight: View {
+struct Highlight: View {
     let rect: CGRect
     let pressing: Bool
 
@@ -457,7 +457,7 @@ private struct Prompt: View {
 }
 
 /// Thin outlines around every clickable element.
-private struct Marks: View, Equatable {
+struct Marks: View, Equatable {
     let rects: [CGRect]
 
     var body: some View {
@@ -540,7 +540,7 @@ private struct Chip: View {
 }
 
 /// A rounded-rectangle frame. The inner edge is wound the opposite way, so it is a hole.
-private struct Ring: Shape {
+struct Ring: Shape {
     var corner: CGFloat
     var width: CGFloat
 
@@ -562,7 +562,7 @@ private struct Ring: Shape {
     }
 }
 
-private struct Shake: GeometryEffect {
+struct Shake: GeometryEffect {
     var amount: CGFloat
     var animatableData: CGFloat {
         get { amount }

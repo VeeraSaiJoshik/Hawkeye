@@ -41,6 +41,12 @@ final class KeyTap {
     var onEnter: (Model.Mode) -> Void = { _ in }
     /// ⌃⌘ + an arrow key: focus the nearest visible window that way, whether or not Hawkeye is open.
     var onFocus: (Nav.Direction) -> Void = { _ in }
+    /// ⌃⌘ held alone (`hold`), let go (`release`), or used for some other shortcut while held (`other`),
+    /// for the map of windows ⌃⌘ + arrow can reach.
+    enum Peek { case hold, other, release }
+    var onPeek: (Peek) -> Void = { _ in }
+    /// True while exactly ⌃⌘ is held.
+    private var controlCommand = false
     /// Any key press or modifier change by the user (not Hawkeye's own), for the mouse-time count.
     var onKeyInput: () -> Void = {}
     /// True while something is highlighted, so plain arrow keys move between the highlights
@@ -129,6 +135,11 @@ final class KeyTap {
         switch type {
         case .flagsChanged:
             let flags = event.flags
+            let held = Self.isControlCommand(flags)
+            if held != controlCommand {
+                controlCommand = held
+                onPeek(held ? .hold : .release)
+            }
             if switching == .apps && !flags.contains(.maskCommand) { onSwitch(.commit) } // ⌘ let go
             let input = DoubleTap.Input.modifiers(command: flags.contains(.maskCommand),
                                                   others: !flags.intersection([.maskShift, .maskControl, .maskAlternate]).isEmpty,
@@ -160,6 +171,7 @@ final class KeyTap {
             _ = doubleTap.handle(.other)
         }
         if !down && eaten.remove(code) != nil { return nil }
+        if down && controlCommand && Self.focusDirection(code, event) == nil { onPeek(.other) }
         if down && switching != .apps && Self.isScrollShortcut(event) {
             eaten.insert(code)
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
@@ -200,9 +212,12 @@ final class KeyTap {
 
     /// ⌃⌘ + an arrow key. Arrow events also carry the numeric-pad and fn flags, so only these four count.
     private static func focusDirection(_ code: Int, _ event: CGEvent) -> Nav.Direction? {
-        guard event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]) == [.maskCommand, .maskControl]
-        else { return nil }
+        guard isControlCommand(event.flags) else { return nil }
         return [123: .left, 124: .right, 125: .down, 126: .up][code]
+    }
+
+    private static func isControlCommand(_ flags: CGEventFlags) -> Bool {
+        flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]) == [.maskCommand, .maskControl]
     }
 
     /// ⌘Tab and the switcher's keys. True: the key is taken. False: it goes on to the app.

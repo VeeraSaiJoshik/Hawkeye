@@ -33,11 +33,17 @@ final class Controller {
     /// ⌃⌘ + arrow presses waiting for the window before them to come forward.
     private var focusQueue: [Nav.Direction] = []
     private var focusing = false
+    /// The map of windows ⌃⌘ + arrow can reach, shown while ⌃⌘ is held.
+    private let windowPeek = Peek()
+    private var peekDelay: DispatchWorkItem?
+    /// Counts requests for the window map, so a late answer is dropped.
+    private var peekToken = 0
 
     init() {
         tap.onActivate = { [weak self] scope in self?.activate(scope) }
         tap.onCommand = { [weak self] command in self?.handle(command) }
         tap.onFocus = { [weak self] direction in self?.focusWindow(direction) }
+        tap.onPeek = { [weak self] event in self?.peek(event) }
         tap.onEnter = { [weak self] mode in
             guard let self, self.ready() else { return }
             self.enter(mode)
@@ -169,22 +175,61 @@ final class Controller {
     /// takes a moment, so quick presses wait their turn and each starts from the last one's window.
     func focusWindow(_ direction: Nav.Direction) {
         guard Permissions.accessibility, focusQueue.count < 4 else { return }
+        peekDelay?.cancel()
+        windowPeek.wanted = true
         focusQueue.append(direction)
         if !focusing { focusNext() }
     }
 
     private func focusNext() {
-        guard !focusQueue.isEmpty else { focusing = false; return }
+        guard !focusQueue.isEmpty else {
+            focusing = false
+            return refreshPeek() // the ring follows to the window now in front
+        }
         focusing = true
         let direction = focusQueue.removeFirst()
-        search.window(direction) { [weak self] target in
+        search.windowMap { [weak self] map in
             guard let self else { return }
-            guard let target else { return self.focusNext() } // nothing that way
+            if self.windowPeek.wanted { self.windowPeek.show(map) }
+            guard let target = map.next(direction) else {
+                self.windowPeek.bump()
+                return self.focusNext() // nothing that way
+            }
             // Off the main thread: bringing an app forward waits on the main queue.
             Task { @MainActor [weak self] in
                 _ = await Presser.focusWindow(target)
                 self?.focusNext()
             }
+        }
+    }
+
+    /// Holding ⌃⌘ alone for a moment shows every window ⌃⌘ + arrow can reach, the active one
+    /// ringed. The wait keeps it from flashing up for ⌃⌘ shortcuts (⌃⌘S, ⌃⌘Q, ⌃⌘F, ⌃⌘Space).
+    private func peek(_ event: KeyTap.Peek) {
+        peekDelay?.cancel()
+        switch event {
+        case .hold:
+            guard !isOpen, tap.switching == .off else { return }
+            let delay = DispatchWorkItem { [weak self] in
+                guard let self, !self.isOpen, self.tap.switching == .off else { return }
+                self.windowPeek.wanted = true
+                self.refreshPeek()
+            }
+            peekDelay = delay
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: delay)
+        case .other, .release:
+            peekToken += 1
+            windowPeek.hide()
+        }
+    }
+
+    private func refreshPeek() {
+        guard windowPeek.wanted, !focusing else { return }
+        peekToken += 1
+        let token = peekToken
+        search.windowMap { [weak self] map in
+            guard let self, self.peekToken == token, self.windowPeek.wanted, !self.focusing else { return }
+            self.windowPeek.show(map)
         }
     }
 
