@@ -858,7 +858,7 @@ final class Search {
     /// of one app separate and retain the AX reference so Return raises the exact one.
     func visibleWindows(done: @escaping ([Target]) -> Void) {
         queue.async {
-            let targets = Self.unminimizedWindows().map(Self.windowTarget)
+            let targets = Self.switchableWindows().map(Self.windowTarget)
             DispatchQueue.main.async { done(targets) }
         }
     }
@@ -891,7 +891,7 @@ final class Search {
 
     func windowMap(done: @escaping (WindowMap) -> Void) {
         queue.async {
-            let windows = Self.unminimizedWindows()
+            let windows = Self.switchableWindows()
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
             let map = WindowMap(windows: windows.map(Self.windowTarget),
                                 current: windows.firstIndex(where: \.focused) ?? (windows.first?.pid == front ? 0 : nil),
@@ -900,8 +900,13 @@ final class Search {
         }
     }
 
-    private static func unminimizedWindows() -> [Walker.Window] {
-        Walker(query: "").windows(.screen).filter { Walker.attribute($0.element, "AXMinimized") as? Bool != true }
+    /// Windows you can switch to: not minimized, and of an app with a Dock icon. Background
+    /// helpers (Grammarly's invisible overlay, say) draw windows nobody means to switch to.
+    private static func switchableWindows() -> [Walker.Window] {
+        Walker(query: "").windows(.screen).filter {
+            NSRunningApplication(processIdentifier: $0.pid)?.activationPolicy == .regular
+                && Walker.attribute($0.element, "AXMinimized") as? Bool != true
+        }
     }
 
     /// Keeps the AX window, so focusing raises that exact window even among one app's windows.

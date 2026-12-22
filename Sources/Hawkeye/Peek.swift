@@ -82,7 +82,6 @@ final class Peek {
 private struct PeekOverlay: View {
     let model: PeekModel
     let screen: CGRect
-    @State private var appeared = false
 
     private func local(_ rect: CGRect) -> CGRect {
         CGRect(x: rect.minX - screen.minX, y: screen.maxY - rect.maxY, width: rect.width, height: rect.height)
@@ -93,9 +92,15 @@ private struct PeekOverlay: View {
         ZStack(alignment: .topLeading) {
             Color.clear
             // Overlapping windows should not accumulate opaque fills.
-            Marks(rects: model.windows.filter { $0.id != model.active }.map { local($0.rect).insetBy(dx: 5, dy: 5) })
+            Frames(rects: model.windows.filter { $0.id != model.active }.map { local($0.rect).insetBy(dx: 4, dy: 4) })
             if let active {
-                Highlight(rect: local(active.rect).insetBy(dx: 3, dy: 3), pressing: false)
+                let rect = local(active.rect).insetBy(dx: 3, dy: 3)
+                Highlight(rect: rect, pressing: false)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.cyan, lineWidth: 3)
+                    .shadow(color: .cyan.opacity(0.9), radius: 10)
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
             }
             ForEach(model.windows) { shown in
                 if let anchor = shown.windowAnchor, screen.contains(anchor) {
@@ -110,10 +115,24 @@ private struct PeekOverlay: View {
             }
         }
         .frame(width: screen.width, height: screen.height)
-        .opacity(appeared ? 1 : 0)
-        .onAppear { withAnimation(.easeOut(duration: 0.12)) { appeared = true } }
+        .environment(\.colorScheme, .dark)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.active)
         .animation(.easeInOut(duration: 0.45), value: model.shakes)
+    }
+}
+
+/// The other windows: a clear outline that reads on light and dark windows alike.
+private struct Frames: View {
+    let rects: [CGRect]
+
+    var body: some View {
+        Canvas { context, _ in
+            for rect in rects {
+                let path = Path(roundedRect: rect, cornerRadius: 10, style: .continuous)
+                context.stroke(path, with: .color(.black.opacity(0.5)), lineWidth: 5)
+                context.stroke(path, with: .color(.white.opacity(0.85)), lineWidth: 2)
+            }
+        }
     }
 }
 
@@ -128,31 +147,35 @@ private struct PeekChip: View {
         let target = shown.target
         HStack(spacing: 10) {
             if let icon = shown.icon {
-                Image(nsImage: icon).resizable().frame(width: 22, height: 22)
+                Image(nsImage: icon).resizable().frame(width: 28, height: 28)
             }
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(target.label)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
-                    .frame(maxWidth: 260, alignment: .leading)
+                    .frame(maxWidth: 300, alignment: .leading)
                 Text(active ? "Active · \(target.appName)" : (target.label == target.appName ? "Window" : target.appName))
-                    .font(.system(size: 11, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? AnyShapeStyle(.cyan) : AnyShapeStyle(.secondary))
+                    .font(.system(size: 12, weight: active ? .bold : .medium))
+                    .foregroundStyle(active ? Color.cyan : Color.white.opacity(0.65))
             }
             if !arrows.isEmpty {
-                Divider().frame(height: 22)
-                Text("⌃⌘" + arrows.compactMap { Self.glyphs[$0] }.joined())
-                    .font(.system(size: 14, weight: .bold).monospaced())
-                    .foregroundStyle(.cyan)
+                Text("⌃⌘ " + arrows.compactMap { Self.glyphs[$0] }.joined(separator: " "))
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.cyan))
             } else if active {
-                Divider().frame(height: 22)
-                Text("⌃⌘ ← ↑ ↓ → switch")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                Text("⌃⌘ ← ↑ ↓ →")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.7))
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .glassEffect(active ? .regular.tint(.cyan.opacity(0.3)) : .regular, in: Capsule())
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Capsule().fill(Color.black.opacity(active ? 0.82 : 0.72)))
+        .overlay(Capsule().strokeBorder(active ? Color.cyan : Color.white.opacity(0.35), lineWidth: active ? 2 : 1))
+        .shadow(color: .black.opacity(0.4), radius: 8, y: 2)
     }
 }

@@ -223,6 +223,12 @@ final class Controller {
         }
     }
 
+    /// `--peek-demo`: the window map, as holding ⌃⌘ shows it, for screenshots.
+    func showPeek() {
+        windowPeek.wanted = true
+        refreshPeek()
+    }
+
     private func refreshPeek() {
         guard windowPeek.wanted, !focusing else { return }
         peekToken += 1

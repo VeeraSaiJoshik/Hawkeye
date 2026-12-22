@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var switcher = Switcher(tap: controller.tap)
     var commandTab: NSMenuItem!
     var switcherDemo: String?
+    var peekDemo = false
     /// Hawkeye's ⌘Tab in place of macOS's, on unless turned off in the menu.
     var wantsCommandTab: Bool {
         get { UserDefaults.standard.object(forKey: "replaceCommandTab") as? Bool ?? true }
@@ -68,6 +69,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Quit Hawkeye", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
+        if peekDemo {
+            // `--peek-demo`: the ⌃⌘ window map for a few seconds, then quit.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.controller.showPeek() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { NSApp.terminate(nil) }
+            return
+        }
         if demo == nil && navDemo == nil && switcherDemo == nil {
             // A crash may have left macOS's ⌘Tab off; it comes back until Hawkeye's is ready.
             SystemSwitcher.restore()
@@ -380,6 +387,7 @@ if let i = arguments.firstIndex(of: "--nav-demo"), i + 1 < arguments.count {
 if let i = arguments.firstIndex(of: "--switcher-demo") {
     delegate.switcherDemo = i + 1 < arguments.count ? arguments[i + 1] : "apps"
 }
+delegate.peekDemo = arguments.contains("--peek-demo")
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()

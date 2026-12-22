@@ -67,7 +67,8 @@ starts a normal search, and a mouse click or a ⌘ shortcut closes Hawkeye.
 Release the keys and use **arrows** to move the ring between windows in their desktop positions.
 **Return** brings the selection forward and opens Hawkeye search in that window. **Esc** cancels.
 A partially covered window is eligible, even if only a narrow strip is visible. Minimized and
-fully covered windows are excluded.
+fully covered windows are excluded, and so are windows of background helpers without a Dock icon
+(Grammarly's invisible overlay, say).
 
 **Hold ⌃⌘ and press an arrow** to focus the nearest visible window that way, straight away, with
 no picker and no Return. Keep holding and press again to go on. It uses the same visible windows
@@ -148,6 +149,7 @@ swift test                                  # double-tap detector, matching, OCR
 .build/debug/Hawkeye --dump save --window   # ...only in the front window, as the ⌘ double tap does
 .build/debug/Hawkeye --controls [app]       # list the clickable elements of a window (default: front app)
 .build/debug/Hawkeye --nav-demo windows,right       # preview ⌘⇧Tab without focusing a window
+.build/debug/Hawkeye --peek-demo                    # the window map that holding ⌃⌘ shows
 .build/debug/Hawkeye --nav-demo click,down,right    # the triple tap mode, without the keyboard
 .build/debug/Hawkeye --nav-demo scroll,left,return  # the ⌃⌘S mode; also find:<word>, near-down (⌘⇧↓), esc
 .build/debug/Hawkeye --areas [app]          # list the scrollable areas of a window
