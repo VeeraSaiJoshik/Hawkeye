@@ -243,8 +243,10 @@ swift test                                  # double-tap detector, matching, OCR
   `elementFromPoint` actually reaches, and finds scrolling boxes by overflow. Positions come back
   in CSS pixels and are placed with the page's `AXWebArea` frame (matched by URL, else shape);
   its width over the page's width is the zoom. Inside the page, Hawkeye uses these instead of
-  the Accessibility walk, which then skips the page entirely. Frames from other sites stay with
-  Accessibility. Page elements are clicked at their center and followed by id after a scroll.
+  the Accessibility walk, which skips the page altogether when all of it could be read. Frames
+  from other sites stay with Accessibility. Page elements are clicked where they show (their
+  center, or a visible corner when a sticky header or dialog covers it) and followed by id after
+  a scroll. The arrow-key algorithm (`Nav`) is unchanged: it gets cleaner candidates.
 - **Mouse time** (`MouseTime.swift`): a second, listen-only event tap sees pointer movement,
   clicks and scrolls without ever holding them up, and skips events carrying Hawkeye's marker.
   Key presses come from the main tap. Counts are bucketed by whole seconds of uptime.

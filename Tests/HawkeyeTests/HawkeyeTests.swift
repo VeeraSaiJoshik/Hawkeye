@@ -404,7 +404,8 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
             "holes": [["x": 0, "y": 500, "w": 200, "h": 100]],
             "areas": [["id": 2, "label": "Page", "frame": ["x": 0, "y": 0, "w": 1000, "h": 600], "page": true],
                       ["id": 9, "label": "", "frame": ["x": 10, "y": 100, "w": 300, "h": 200], "aim": ["x": 160, "y": 200]]],
-            "items": [["id": 5, "role": "AXLink", "label": "Feed link 1", "shown": ["x": 20, "y": 110, "w": 80, "h": 16], "scroller": 9],
+            "items": [["id": 5, "role": "AXLink", "label": "Feed link 1", "shown": ["x": 20, "y": 110, "w": 80, "h": 16], "scroller": 9,
+                       "at": [0.8, 0.25]], // its center is covered: clicked where it shows
                       // Partly outside the viewport: only what shows is kept.
                       ["id": 6, "role": "AXButton", "label": "Edge", "shown": ["x": 980, "y": 10, "w": 40, "h": 20]]],
             "matches": [["id": 5, "role": "AXLink", "label": "Feed link 1", "text": "Feed link 1", "tier": "text",
@@ -424,6 +425,8 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         let link = page.items[0]
         #expect(link.frame == CGRect(x: 325, y: 257.5, width: 100, height: 20) && link.element == nil && link.pageID == 5)
         #expect(link.scroller == CGRect(x: 312.5, y: 245, width: 375, height: 250))
+        #expect(link.clickPoint == CGPoint(x: 405, y: 262.5))
+        #expect(page.items[1].clickPoint == CGPoint(x: page.items[1].frame.midX, y: page.items[1].frame.midY))
         #expect(page.items[1].frame.maxX == zoomed.maxX)
         // One match per element, the best one; plain text has no element to follow.
         #expect(page.matches.count == 2)

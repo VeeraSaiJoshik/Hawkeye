@@ -86,17 +86,19 @@ export function read(op, args = {}) {
     return el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true,
                                   checkOpacity: true, checkVisibilityCSS: true }) ?? true;
   }
-  // Seen at its center, or failing that near a corner: not under a dialog, a banner or a menu.
+  // Where it can be seen, as a fraction of `shown`: its center, or failing that a point near a
+  // corner (a sticky header or a dialog over the middle). Null when nothing of it shows. Hawkeye
+  // clicks there, not at the center, so a partly covered element is never clicked through its cover.
   function seen(el, shown, d, alsoAncestors = false) {
     const points = [[0.5, 0.5], [0.2, 0.25], [0.8, 0.25], [0.2, 0.75], [0.8, 0.75]];
     for (const [fx, fy] of points) {
       const hit = hitAt(d, shown.x + shown.w * fx, shown.y + shown.h * fy);
       if (!hit) continue;
-      if (hit === el || containsComposed(el, hit)) return true;
-      if (alsoAncestors && containsComposed(hit, el) && hit !== d.doc.body && hit !== d.doc.documentElement) return true;
-      if (el.labels && [...el.labels].some((l) => containsComposed(l, hit))) return true;
+      if (hit === el || containsComposed(el, hit)) return [fx, fy];
+      if (alsoAncestors && containsComposed(hit, el) && hit !== d.doc.body && hit !== d.doc.documentElement) return [fx, fy];
+      if (el.labels && [...el.labels].some((l) => containsComposed(l, hit))) return [fx, fy];
     }
-    return false;
+    return null;
   }
 
   // ---- what an element is ----
@@ -135,6 +137,10 @@ export function read(op, args = {}) {
   }
 
   const clean = (s) => (s || "").replace(/\s+/g, " ").trim().slice(0, 100);
+  // Somewhere text is typed: a field, an editable box (a mail draft, a chat message), a textbox role.
+  const FIELD_ROLES = new Set(["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]);
+  const typedInto = (el) => el.isContentEditable || FIELD_ROLES.has(kind(el)?.role)
+                            || ["textbox", "searchbox", "combobox"].includes(el.getAttribute?.("role"));
   function label(el) {
     const aria = el.getAttribute("aria-label");
     if (aria?.trim()) return clean(aria);
@@ -144,14 +150,16 @@ export function read(op, args = {}) {
       if (text.trim()) return clean(text);
     }
     const tag = el.localName;
-    if (tag === "input" || tag === "textarea" || tag === "select") {
-      const type = (el.getAttribute("type") || "").toLowerCase();
-      if (tag === "input" && ["button", "submit", "reset"].includes(type)) return clean(el.value);
-      // A field's label or placeholder: never its value.
-      return clean(el.labels?.[0]?.innerText || el.getAttribute("placeholder") || el.getAttribute("title")
-                   || el.getAttribute("name"));
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    if (tag === "input" && ["button", "submit", "reset"].includes(type)) return clean(el.value);
+    if (tag === "select" || typedInto(el)) {
+      // A field's label or placeholder: never what is in it.
+      return clean(el.labels?.[0]?.innerText || el.getAttribute("placeholder") || el.getAttribute("aria-placeholder")
+                   || el.getAttribute("title") || el.getAttribute("name"));
     }
-    const text = clean(el.innerText);
+    // A wrapper around a field or an editable box would read out what is typed there.
+    const holdsTyping = el.querySelector?.('textarea, [contenteditable=""], [contenteditable="true"], [role="textbox"]');
+    const text = holdsTyping ? "" : clean(el.innerText);
     if (text) return text;
     return clean(el.getAttribute("title") || el.querySelector?.("img[alt]")?.getAttribute("alt")
                  || el.querySelector?.("svg title")?.textContent);
@@ -171,7 +179,7 @@ export function read(op, args = {}) {
           if (el.localName === "svg") visit(el, d); // an icon can be the button
           continue;
         }
-        visit(el, d);
+        if (visit(el, d) === false) continue; // nothing inside it is read
         const kids = el.children;
         for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
         if (el.shadowRoot) {
@@ -256,9 +264,12 @@ export function read(op, args = {}) {
       return null;
     };
     for (const c of candidates) {
-      if (!chosen.has(c.el) || !styled(c.el) || !seen(c.el, c.shown, c.d)) continue;
+      if (!chosen.has(c.el) || !styled(c.el)) continue;
+      const at = seen(c.el, c.shown, c.d);
+      if (!at) continue;
       const box = scrollerOf(c.el) || (pageScrolls(c.d).y ? (c.d.doc.scrollingElement || c.d.doc.documentElement) : null);
       items.push({ id: idOf(c.el), role: c.k.role, label: label(c.el), frame: round(c.r), shown: round(c.shown),
+                   at: at[0] === 0.5 && at[1] === 0.5 ? undefined : at,
                    weak: !c.k.strong || undefined, scroller: box ? idOf(box) : undefined });
     }
     const listed = [];
@@ -290,15 +301,19 @@ export function read(op, args = {}) {
       }
       return null;
     };
-    const add = (el, d, hitRect, text, tier) => {
+    // `seenAt`: where the matching text (or labelled element) shows, as a fraction of `shownHit`.
+    // The click goes there, given as a fraction of the target's own visible frame.
+    const add = (el, d, shownHit, seenAt, text, tier) => {
       const around = clickableAround(el);
       const target = around?.el;
-      const box = target ? place(target, d) : hitRect;
+      const box = target ? place(target, d) : shownHit;
       const shown = intersect(box, d.clip);
       if (!shown) return;
+      const px = shownHit.x + shownHit.w * seenAt[0], py = shownHit.y + shownHit.h * seenAt[1];
+      const at = [Math.round((px - shown.x) / shown.w * 1000) / 1000, Math.round((py - shown.y) / shown.h * 1000) / 1000];
       matches.push({ id: target ? idOf(target) : undefined, role: around ? around.k.role : "AXStaticText",
-                     label: target ? label(target) : clean(text), text: clean(text), tier,
-                     frame: round(box), hit: round(hitRect) });
+                     label: (target && label(target)) || clean(text), text: clean(text), tier,
+                     frame: round(shown), at });
     };
     walk((el, d) => {
       if (matches.length >= 300) return;
@@ -307,10 +322,13 @@ export function read(op, args = {}) {
         const value = el.getAttribute(name);
         if (!value || !(pattern.lastIndex = 0, pattern.test(value))) continue;
         const r = place(el, d), shown = intersect(r, d.clip);
-        if (shown && r.w >= 4 && r.h >= 4 && styled(el) && seen(el, shown, d, true)) add(el, d, r, value, tier);
+        const at = shown && r.w >= 4 && r.h >= 4 && styled(el) ? seen(el, shown, d, true) : null;
+        if (at) add(el, d, shown, at, value, tier);
         break;
       }
-      if (el.localName === "textarea" || el.localName === "svg") return; // what's typed stays private
+      // What is typed stays private: nothing inside a field or an editable box is read.
+      if (el.localName === "textarea" || el.localName === "input" || typedInto(el)) return false;
+      if (el.localName === "svg") return;
       for (const node of el.childNodes) {
         if (node.nodeType !== 3 || !node.data.trim()) continue;
         pattern.lastIndex = 0;
@@ -323,8 +341,8 @@ export function read(op, args = {}) {
           if (!box) continue;
           const r = rect(box.x + d.ox, box.y + d.oy, box.width, box.height);
           const shown = intersect(r, d.clip);
-          if (!shown || !styled(el) || !seen(el, shown, d, true)) continue;
-          add(el, d, r, node.data, "text");
+          const at = shown && styled(el) ? seen(el, shown, d, true) : null;
+          if (at) add(el, d, shown, at, node.data, "text");
         }
       }
     });

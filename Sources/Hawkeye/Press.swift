@@ -79,7 +79,7 @@ enum Presser {
     private static func perform(_ target: Target) {
         // An element of a web page, read by the Page Reader: click it where it shows.
         guard let element = target.element else {
-            if target.pageID != nil || target.kind == .control { click(CGPoint(x: target.frame.midX, y: target.frame.midY)) }
+            if target.pageID != nil || target.kind == .control { click(target.clickPoint) }
             return
         }
         if Walker.textRoles.contains(target.role) {

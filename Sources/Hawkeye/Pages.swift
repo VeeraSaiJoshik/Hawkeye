@@ -106,6 +106,9 @@ enum Pages {
                            label: item["label"] as? String ?? "", role: role, frame: frame, rank: rank,
                            quality: 0, kind: kind)
             t.pageID = (item["id"] as? NSNumber)?.intValue
+            if let at = item["at"] as? [NSNumber], at.count == 2 {
+                t.at = CGPoint(x: at[0].doubleValue, y: at[1].doubleValue)
+            }
             return t
         }
         var boxes: [Int: CGRect] = [:]

@@ -40,6 +40,15 @@ struct Target {
     var pageID: Int? = nil
     /// For a scrolling box in a page: a point where the wheel reaches it rather than a box inside.
     var aim: CGPoint? = nil
+    /// For a page element: where to click it, as a fraction of its frame (so it survives a
+    /// scroll), when its center is covered (by a sticky header, say). Nil: the center.
+    var at: CGPoint? = nil
+
+    /// Where a click lands on this target.
+    var clickPoint: CGPoint {
+        let at = at ?? CGPoint(x: 0.5, y: 0.5)
+        return CGPoint(x: frame.minX + frame.width * at.x, y: frame.minY + frame.height * at.y)
+    }
 }
 
 /// Picking a window's scrollable areas from candidate frames, kept free of Accessibility calls
