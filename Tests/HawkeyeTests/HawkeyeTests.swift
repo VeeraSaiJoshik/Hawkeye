@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import Testing
@@ -375,5 +376,60 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(InputTally.duration(45) == "45 s")
         #expect(InputTally.duration(161) == "2 min 41 s")
         #expect(InputTally.duration(3_900) == "1 h 5 min")
+    }
+}
+
+@Suite struct PageReaderTests {
+    // A page in a viewport 1000×600 CSS px, zoomed to 125%: 1250×750 points on screen.
+    let zoomed = CGRect(x: 300, y: 120, width: 1250, height: 750)
+
+    @Test func thePageIsPlacedByItsURLOrShapeAndAnotherWindowsPageIsRefused() {
+        let viewport = CGSize(width: 1000, height: 600)
+        let sidebar = CGRect(x: 0, y: 120, width: 300, height: 750)
+        let byURL = PageGeometry.match(viewport: viewport, url: "https://a.test/x#top",
+                                       among: [(sidebar, "https://chat.test/"), (zoomed, "https://a.test/x")])
+        #expect(byURL == PageGeometry(area: zoomed, scale: 1.25))
+        #expect(byURL?.screen(["x": 100, "y": 40, "w": 80, "h": 20]) == CGRect(x: 425, y: 170, width: 100, height: 25))
+        // No URL to go by: the only viewport shaped like the page.
+        #expect(PageGeometry.match(viewport: viewport, url: "https://a.test/", among: [(sidebar, nil), (zoomed, nil)])?.area == zoomed)
+        // The reader answered for a page of another size (another window's tab): no match.
+        #expect(PageGeometry.match(viewport: CGSize(width: 800, height: 900), url: "https://a.test/x",
+                                   among: [(zoomed, "https://a.test/x")]) == nil)
+    }
+
+    @Test func itemsAreasAndMatchesBecomeTargetsOnScreen() {
+        let geometry = PageGeometry(area: zoomed, scale: 1.25)
+        let window = AXUIElementCreateApplication(1)
+        let reply: [String: Any] = [
+            "holes": [["x": 0, "y": 500, "w": 200, "h": 100]],
+            "areas": [["id": 2, "label": "Page", "frame": ["x": 0, "y": 0, "w": 1000, "h": 600], "page": true],
+                      ["id": 9, "label": "", "frame": ["x": 10, "y": 100, "w": 300, "h": 200], "aim": ["x": 160, "y": 200]]],
+            "items": [["id": 5, "role": "AXLink", "label": "Feed link 1", "shown": ["x": 20, "y": 110, "w": 80, "h": 16], "scroller": 9],
+                      // Partly outside the viewport: only what shows is kept.
+                      ["id": 6, "role": "AXButton", "label": "Edge", "shown": ["x": 980, "y": 10, "w": 40, "h": 20]]],
+            "matches": [["id": 5, "role": "AXLink", "label": "Feed link 1", "text": "Feed link 1", "tier": "text",
+                         "frame": ["x": 20, "y": 110, "w": 80, "h": 16]],
+                        ["id": 5, "role": "AXLink", "label": "Feed link 1", "text": "feed", "tier": "icon",
+                         "frame": ["x": 20, "y": 110, "w": 80, "h": 16]],
+                        ["role": "AXStaticText", "label": "A long feed of text", "text": "A long feed of text", "tier": "text",
+                         "frame": ["x": 400, "y": 300, "w": 30, "h": 10]]],
+            "frames": ["5": ["x": 20, "y": 60, "w": 80, "h": 16], "7": NSNull()],
+        ]
+        let page = Pages.build(reply, geometry, query: "feed link 1", pid: 1, window: window, appName: "Browser", rank: 0)
+        #expect(page.holes == [CGRect(x: 300, y: 745, width: 250, height: 125)])
+        #expect(page.covers(CGPoint(x: 900, y: 500)) && !page.covers(CGPoint(x: 350, y: 800)) && !page.covers(CGPoint(x: 100, y: 500)))
+        // Inner boxes first, the page last; a box keeps its aim point.
+        #expect(page.areas.map(\.pageID) == [9, 2])
+        #expect(page.areas[0].aim == CGPoint(x: 500, y: 370) && page.areas[0].kind == .scroll)
+        let link = page.items[0]
+        #expect(link.frame == CGRect(x: 325, y: 257.5, width: 100, height: 20) && link.element == nil && link.pageID == 5)
+        #expect(link.scroller == CGRect(x: 312.5, y: 245, width: 375, height: 250))
+        #expect(page.items[1].frame.maxX == zoomed.maxX)
+        // One match per element, the best one; plain text has no element to follow.
+        #expect(page.matches.count == 2)
+        #expect(page.matches[0].quality == 3 && page.matches[0].tier == .text)
+        #expect(page.matches[1].pageID == nil && page.matches[1].quality >= 1)
+        #expect(page.frames[5] == CGRect(x: 325, y: 195, width: 100, height: 20))
+        #expect(page.frames[7] == .some(nil))
     }
 }

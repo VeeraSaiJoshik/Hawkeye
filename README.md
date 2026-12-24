@@ -98,6 +98,30 @@ manager, Terminal's Secure Keyboard Entry), Hawkeye can't see keys, so macOS's �
 until it's off. If ⌘Tab ever stays dead, run
 `/Applications/Hawkeye.app/Contents/MacOS/Hawkeye --restore-cmd-tab`.
 
+## Web pages: the Page Reader extension
+
+In Dia and Chrome, Hawkeye can read the page itself instead of guessing from the Accessibility
+tree. With the **Hawkeye Page Reader** extension loaded, search, the triple tap and ⌃⌘S take
+the page's own links, buttons, fields and scrolling boxes: things behind a dialog are left out,
+scrolling `<div>`s are found, and elements that only show a pointer cursor count as clickable.
+Without it (or on a page it can't read), Hawkeye works as before.
+
+Load it once (`scripts/build.sh` installs it):
+
+1. Open `chrome://extensions` in Dia or Chrome and turn on **Developer mode**.
+2. Click **Load unpacked**, press **⌘⇧G**, and paste
+   `~/Library/Application Support/Hawkeye/Extension`.
+
+After an update, press the extension's reload button there: the browser keeps its old copy
+otherwise. `Hawkeye --dom ping` checks the connection; `--dom snapshot` and `--dom find <word>`
+show what it reads.
+
+The extension runs nothing in pages on its own. When Hawkeye asks, it reads the active tab once
+and answers with positions, element kinds and short labels (a button's text, an aria-label, a
+field's placeholder), never what is typed into a field. The answer goes to Hawkeye's helper, a
+copy of Hawkeye the browser starts through native messaging, over a socket only your user can
+open; nothing leaves the Mac.
+
 ## Mouse time
 
 While Hawkeye runs, it counts the seconds you use the mouse or trackpad (moving, clicking,
@@ -210,6 +234,17 @@ swift test                                  # double-tap detector, matching, OCR
   Hawkeye brings the app forward and checks the word's pixels again before clicking. If verification
   fails, the query stays available for another Return.
 
+- **Page Reader** (`Extension/`, `PageLink.swift`, `Pages.swift`): the browser starts
+  Hawkeye's binary as its native messaging host (it sees the extension's origin as its first
+  argument and does nothing else). That helper listens on
+  `~/Library/Application Support/Hawkeye/pages/<browser pid>.sock`, so Hawkeye knows which
+  browser owns a window's page. A request runs the reader (`page.js`) in the active tab with
+  `chrome.scripting`: it lists elements by tag, ARIA role, handlers and cursor, keeps those
+  `elementFromPoint` actually reaches, and finds scrolling boxes by overflow. Positions come back
+  in CSS pixels and are placed with the page's `AXWebArea` frame (matched by URL, else shape);
+  its width over the page's width is the zoom. Inside the page, Hawkeye uses these instead of
+  the Accessibility walk, which then skips the page entirely. Frames from other sites stay with
+  Accessibility. Page elements are clicked at their center and followed by id after a scroll.
 - **Mouse time** (`MouseTime.swift`): a second, listen-only event tap sees pointer movement,
   clicks and scrolls without ever holding them up, and skips events carrying Hawkeye's marker.
   Key presses come from the main tap. Counts are bucketed by whole seconds of uptime.

@@ -320,16 +320,24 @@ func inspected(_ flag: String, _ walker: Walker) -> Walker.Window {
     return window
 }
 
+/// The Page Reader's view of a browser window's page, unless `--no-page`.
+func readPage(_ window: Walker.Window) -> PageRead? {
+    if arguments.contains("--no-page") { return nil }
+    return Pages.read("snapshot", pid: window.pid, window: window.element, appName: window.appName, rank: window.rank)
+}
+
 /// `Hawkeye --controls [app]`: list the controls the arrow keys can reach in a window.
 func controls() -> Never {
     let walker = Walker(query: "", everything: true)
     let window = inspected("--controls", walker)
     let start = Date()
+    walker.page = readPage(window)
     let items = walker.controls(window)
-    print("\(window.appName): \(items.count) controls in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
-    for item in items.prefix(40) {
-        print(String(format: "  %@ \"%@\" at (%.0f, %.0f) %.0f×%.0f", item.role, String(item.label.prefix(40)),
-                     item.frame.minX, item.frame.minY, item.frame.width, item.frame.height))
+    print("\(window.appName): \(items.count) controls in \(Int(Date().timeIntervalSince(start) * 1000)) ms"
+          + (walker.page.map { " (page: \($0.items.count) from the Page Reader)" } ?? ""))
+    for item in items.prefix(60) {
+        print(String(format: "  %@%@ \"%@\" at (%.0f, %.0f) %.0f×%.0f", item.pageID == nil ? "" : "page ", item.role,
+                     String(item.label.prefix(40)), item.frame.minX, item.frame.minY, item.frame.width, item.frame.height))
     }
     let linking = Date()
     let links = Nav.links(items.map(\.frame))
@@ -342,11 +350,13 @@ func areas() -> Never {
     let walker = Walker(query: "", everything: true)
     let window = inspected("--areas", walker)
     let start = Date()
+    walker.page = readPage(window)
     let items = walker.scrollAreas(window)
     print("\(window.appName): \(items.count) scrollable areas in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
     for item in items {
-        print(String(format: "  \"%@\" at (%.0f, %.0f) %.0f×%.0f", String(item.label.prefix(40)),
-                     item.frame.minX, item.frame.minY, item.frame.width, item.frame.height))
+        print(String(format: "  %@\"%@\" at (%.0f, %.0f) %.0f×%.0f%@", item.pageID == nil ? "" : "page ", String(item.label.prefix(40)),
+                     item.frame.minX, item.frame.minY, item.frame.width, item.frame.height,
+                     item.aim.map { String(format: ", aim (%.0f, %.0f)", $0.x, $0.y) } ?? ""))
     }
     exit(0)
 }

@@ -331,7 +331,7 @@ final class Controller {
             let pointer = CGRect(origin: bounds.contains(mouse) ? mouse : CGPoint(x: bounds.midX, y: bounds.midY), size: .zero)
             let same = current?.element.flatMap { element in
                 items.firstIndex { $0.element.map { CFEqual($0, element) } ?? false }
-            }
+            } ?? current?.pageID.flatMap { id in items.firstIndex { $0.pageID == id } }
             self.model.show(items, selecting: same ?? Self.nearest(to: current?.frame ?? focused ?? pointer, among: items))
             self.model.phase = .targeting
         }
@@ -359,7 +359,7 @@ final class Controller {
     /// or list (or there is none): scroll it half a page first, and go on to what comes into view.
     /// If it was already at its end, go to `next`.
     private func reach(_ direction: Nav.Direction, else next: Int?) {
-        guard let current = model.current?.target, let element = current.element else { return }
+        guard let current = model.current?.target, current.element != nil || current.pageID != nil else { return }
         reaching = true
         let saved = CGEvent(source: nil)?.location
         let distance = (current.scroller?.height ?? 800) / 2 * (direction == .down ? -1 : 1)
@@ -372,7 +372,7 @@ final class Controller {
         collecting += 1
         let token = collecting
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.search.frontControls(following: element) { [weak self] _, _, frame, items in
+            self?.search.frontControls(following: current) { [weak self] _, _, frame, items in
                 guard let self else { return }
                 self.reaching = false
                 if let saved {
@@ -397,7 +397,7 @@ final class Controller {
     private func lockArea() {
         guard let area = model.current?.target else { return }
         model.locked = true
-        point(at: area.frame)
+        point(at: area)
     }
 
     /// Drop the results and go back to the query bar.
@@ -711,19 +711,27 @@ final class Controller {
         model.land(on: area)
         model.phase = .targeting
         // Scrolling goes to what is under the pointer, so the trackpad scrolls this area too.
-        point(at: area.frame)
+        point(at: area)
     }
 
-    private func point(at frame: CGRect) {
-        guard let mouse = CGEvent(source: nil)?.location, !frame.insetBy(dx: 8, dy: 8).contains(mouse) else { return }
-        CGWarpMouseCursorPosition(CGPoint(x: frame.midX, y: frame.midY))
+    /// Put the pointer over an area, where the wheel reaches it: a page's box says where that is
+    /// (its middle may belong to a box inside it).
+    private func point(at area: Target) {
+        guard let mouse = CGEvent(source: nil)?.location else { return }
+        if let aim = area.aim {
+            guard hypot(mouse.x - aim.x, mouse.y - aim.y) > 1 else { return }
+            CGWarpMouseCursorPosition(aim)
+        } else {
+            guard !area.frame.insetBy(dx: 8, dy: 8).contains(mouse) else { return }
+            CGWarpMouseCursorPosition(CGPoint(x: area.frame.midX, y: area.frame.midY))
+        }
         CGAssociateMouseAndMouseCursorPosition(1)
     }
 
     /// An arrow on a selected area: a short burst of small scroll steps there, so held keys glide.
     private func scroll(_ direction: Nav.Direction) {
         guard let area = selectedArea else { return }
-        point(at: area.frame)
+        point(at: area)
         let location = CGEvent(source: nil)?.location ?? CGPoint(x: area.frame.midX, y: area.frame.midY)
         let step: Int32 = direction == .down || direction == .right ? -15 : 15
         let sideways = direction == .left || direction == .right
