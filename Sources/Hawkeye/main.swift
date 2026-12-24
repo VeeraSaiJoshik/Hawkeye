@@ -363,6 +363,34 @@ func mouseStats() -> Never {
     exit(0)
 }
 
+/// `Hawkeye --dom [ping | snapshot | find <word>]`: ask the page reader in the frontmost browser
+/// (or the first one found), and print its answer with the round trip time.
+func dom() -> Never {
+    let i = arguments.firstIndex(of: "--dom")!
+    let op = i + 1 < arguments.count ? arguments[i + 1] : "ping"
+    var body: [String: Any] = ["op": op]
+    if op == "find", i + 2 < arguments.count { body["query"] = arguments[i + 2] }
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let sockets = (try? FileManager.default.contentsOfDirectory(atPath: PageLink.directory)) ?? []
+    let pids = sockets.compactMap { pid_t($0.replacingOccurrences(of: ".sock", with: "")) }
+    guard let pid = pids.first(where: { $0 == front }) ?? pids.first else {
+        print("No page reader connected. Load the extension in the browser (see README).")
+        exit(1)
+    }
+    let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "pid \(pid)"
+    let start = Date()
+    guard let reply = PageLink.request(pid, body, timeout: 2) else { print("\(name): no answer"); exit(1) }
+    let ms = Int(Date().timeIntervalSince(start) * 1000)
+    let data = try! JSONSerialization.data(withJSONObject: reply, options: [.prettyPrinted, .sortedKeys])
+    print("\(name) answered in \(ms) ms")
+    print(String(decoding: data, as: UTF8.self))
+    exit(0)
+}
+
+// Started by a browser as the page reader's helper: nothing else of Hawkeye runs (no ⌘Tab
+// watcher, no menu bar item). The first argument is the extension's origin.
+if CommandLine.arguments.dropFirst().first?.hasPrefix("chrome-extension://") == true { PageLink.serve() }
+
 let arguments = CommandLine.arguments
 if let i = arguments.firstIndex(of: "--watch-cmd-tab"), i + 1 < arguments.count, let pid = pid_t(arguments[i + 1]) {
     SystemSwitcher.watch(pid)
@@ -377,6 +405,7 @@ if let i = arguments.firstIndex(of: "--dump"), i + 1 < arguments.count { dump(ar
 if arguments.contains("--controls") { controls() }
 if arguments.contains("--areas") { areas() }
 if arguments.contains("--mouse-stats") { mouseStats() }
+if arguments.contains("--dom") { dom() }
 
 let app = NSApplication.shared
 let delegate = AppDelegate()

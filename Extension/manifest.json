@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Hawkeye Page Reader",
+  "version": "0.1.0",
+  "description": "Lets Hawkeye see the links, buttons, text and scrolling boxes of the page you're on, so it can find and arrow through them. Reads only when Hawkeye asks; nothing leaves your Mac.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvKn+jdfTv4H5MeIUqoPcrw6Spff0bbIjpGJSEwI4RQjZxI0oILJqs2hlt38GoWZjAm8tzqK0tQ0XvnyAYs4M3CSK4q3JXkW1rEgZ/q73D78liayrAeZdAfDnHcqsi4us8+oUTayK5jf7kcpEUzqfQUBTm/kPse2ScI8L1a6fitaZwj45sa5Cadot5/B3Ulx5ur4OowS/hl1BTk/trTBPShtsd6p9X3JgBn6DlEoF2MsTVHxwB3VzoXBx9Axbs1ugPbKkMBj4hDBgPhTVv8PlCB0c49CXEm2HEYWsfn8jWtr2rcqPR9XwDg6bcLmzWYcYYf2C6mQ/kjK8hsEZq47+AwIDAQAB",
+  "minimum_chrome_version": "116",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "nativeMessaging",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}
