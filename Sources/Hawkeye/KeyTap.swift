@@ -9,7 +9,8 @@ enum KeyCommand: Equatable {
     /// `area`: ⌥←/→, the previous or next scrollable area.
     /// `escape`: Esc, which closes Hawkeye but may be followed by a second Esc. `widen`: that
     /// second Esc, or a long hold of ⌘ while Hawkeye is open: search the whole screen.
-    case type(String), backspace, clear, submit, cancel, move(Nav.Direction), arrow(Nav.Direction), scrolled
+    case type(String), backspace, clear, submit, cancel, arrow(Nav.Direction), scrolled
+    case move(Nav.Direction, heldFor: TimeInterval = 0)
     case area(Int), escape, widen
 }
 
@@ -74,6 +75,8 @@ final class KeyTap {
     private var lastFlags: (command: Bool, others: Bool) = (false, false)
     /// Keys whose keyDown was dropped: their keyUp is dropped too.
     private var eaten: Set<Int> = []
+    /// Only uninterrupted repeats of the same captured arrow belong to a hold.
+    private var arrowDown: (code: Int, time: TimeInterval)?
     /// Until this time, after Esc closed Hawkeye, a second Esc is taken (it widens the search)
     /// instead of reaching the app, where it could dismiss a dialog or leave full screen.
     private var escapeUntil: TimeInterval = 0
@@ -127,10 +130,12 @@ final class KeyTap {
     func receive(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(event)
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            arrowDown = nil
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return pass
         }
         if event.getIntegerValueField(.eventSourceUserData) == Self.marker { return pass }
+        if type != .keyDown && type != .keyUp { arrowDown = nil }
         if type == .keyDown || type == .flagsChanged { onKeyInput() }
         switch type {
         case .flagsChanged:
@@ -167,8 +172,11 @@ final class KeyTap {
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         let down = type == .keyDown
         if down {
+            if arrowDown?.code != code { arrowDown = nil }
             inputs += 1
             _ = doubleTap.handle(.other)
+        } else if arrowDown?.code == code {
+            arrowDown = nil
         }
         if !down && eaten.remove(code) != nil { return nil }
         if down && controlCommand && Self.focusDirection(code, event) == nil { onPeek(.other) }
@@ -305,7 +313,13 @@ final class KeyTap {
         }
         if !option, let direction = directions[code], takesArrows() {
             eaten.insert(code)
-            onCommand(.move(direction)) // move between the highlights
+            let now = TimeInterval(event.timestamp) / 1_000_000_000
+            if let arrowDown, event.getIntegerValueField(.keyboardEventAutorepeat) != 0 {
+                onCommand(.move(direction, heldFor: max(0, now - arrowDown.time)))
+            } else {
+                arrowDown = (code, now)
+                onCommand(.move(direction))
+            }
             return nil
         }
         if directions[code] != nil {

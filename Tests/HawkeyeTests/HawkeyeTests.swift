@@ -222,6 +222,38 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct PaneTests {
+    @Test func heldArrowsAccelerateOnlyUntilReleasedOrReversed() throws {
+        let tap = KeyTap()
+        tap.capturing = true
+        tap.takesArrows = { true }
+        var steps: [Int32] = []
+        tap.onCommand = { command in
+            if case let .move(direction, heldFor) = command {
+                steps.append(Controller.scrollStep(direction, heldFor: heldFor))
+            }
+        }
+        let down = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: true))
+        down.flags = []
+        down.timestamp = 1_000_000_000
+        _ = tap.receive(.keyDown, down)
+        down.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        for time: UInt64 in [1_500_000_000, 2_250_000_000, 3_000_000_000, 8_000_000_000] {
+            down.timestamp = time
+            _ = tap.receive(.keyDown, down)
+        }
+        #expect(steps == [-15, -15, -30, -45, -45])
+
+        let up = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 126, keyDown: true))
+        up.flags = []
+        up.timestamp = 8_100_000_000
+        _ = tap.receive(.keyDown, up)
+        #expect(steps.last == 15)
+        _ = tap.receive(.keyUp, up)
+        down.timestamp = 8_200_000_000 // original key still down, repeats resume
+        _ = tap.receive(.keyDown, down)
+        #expect(steps.last == -15)
+    }
+
     @Test func chatColumnsAreAreasButStackedMessagesAreNot() {
         // claude.ai in Dia: the chat column and the artifact panel side by side.
         let columns = [CGRect(x: 190, y: 81, width: 788, height: 869), CGRect(x: 979, y: 126, width: 485, height: 824),

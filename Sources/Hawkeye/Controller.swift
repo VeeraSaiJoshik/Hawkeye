@@ -424,7 +424,7 @@ final class Controller {
         if model.mode == .windows {
             switch command {
             case .escape, .cancel: close()
-            case .move(let direction):
+            case .move(let direction, _):
                 if model.phase == .targeting { move(direction) }
                 else if model.searching && model.phase != .pressing { pendingArrows.append(direction) }
             case .submit where model.phase == .targeting: chooseWindow()
@@ -452,8 +452,8 @@ final class Controller {
             if model.mode == .search { step(direction) } else { move(direction) }
         case (.typing, .area(let offset)), (.targeting, .area(let offset)):
             if model.mode == .search { cycleArea(offset) }
-        case (.targeting, .move(let direction)):
-            move(direction)
+        case (.targeting, .move(let direction, let heldFor)):
+            move(direction, heldFor: heldFor)
         case (_, .scrolled):
             scrolled()
         case (.targeting, .submit) where model.mode == .scroll:
@@ -603,9 +603,9 @@ final class Controller {
     /// A plain arrow key: the nearest highlighted match that way. Menu commands have no place of
     /// their own on screen: they follow past the edge of the matches, one after the other, and
     /// lead back to the best match. On a scrollable area, scroll it.
-    private func move(_ direction: Nav.Direction) {
+    private func move(_ direction: Nav.Direction, heldFor: TimeInterval = 0) {
         guard model.phase == .targeting, let current = model.current else { return }
-        if selectedArea != nil { return scroll(direction) }
+        if selectedArea != nil { return scroll(direction, heldFor: heldFor) }
         if model.mode == .click {
             guard !reaching else { return }
             let next = model.neighbour(direction)
@@ -728,12 +728,19 @@ final class Controller {
         CGAssociateMouseAndMouseCursorPosition(1)
     }
 
+    /// Keep the first half second precise, then ramp to triple speed after two seconds.
+    static func scrollStep(_ direction: Nav.Direction, heldFor: TimeInterval) -> Int32 {
+        let progress = min(1, max(0, (heldFor - 0.5) / 1.5))
+        let pixels = Int32((15 + 30 * progress).rounded())
+        return direction == .down || direction == .right ? -pixels : pixels
+    }
+
     /// An arrow on a selected area: a short burst of small scroll steps there, so held keys glide.
-    private func scroll(_ direction: Nav.Direction) {
+    private func scroll(_ direction: Nav.Direction, heldFor: TimeInterval) {
         guard let area = selectedArea else { return }
         point(at: area)
         let location = CGEvent(source: nil)?.location ?? CGPoint(x: area.frame.midX, y: area.frame.midY)
-        let step: Int32 = direction == .down || direction == .right ? -15 : 15
+        let step = Self.scrollStep(direction, heldFor: heldFor)
         let sideways = direction == .left || direction == .right
         wheel(at: location, by: step, sideways: sideways, times: 6)
         scrolled()
