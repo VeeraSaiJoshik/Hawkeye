@@ -279,7 +279,8 @@ export function read(op, args = {}) {
       listed.push({ id: idOf(el), label: clean(el.getAttribute?.("aria-label")) || (a.page ? "Page" : ""),
                           frame: round(a.shown), aim: aimFor(el, a.shown, a.d, boxes), page: a.page || undefined,
                           x: a.scrolls.x || undefined, y: a.scrolls.y || undefined,
-                          top: Math.round(el.scrollTop), max: Math.round(el.scrollHeight - el.clientHeight) });
+                          left: Math.round(el.scrollLeft), top: Math.round(el.scrollTop),
+                          max: Math.round(el.scrollHeight - el.clientHeight) });
     }
     return { items, areas: listed };
   }

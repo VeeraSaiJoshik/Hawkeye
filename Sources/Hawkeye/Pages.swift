@@ -11,6 +11,7 @@ struct PageRead {
     let holes: [CGRect]
     var items: [Target] = []
     var areas: [Target] = []
+    var offsets: [Int: ScrollPosition] = [:]
     var matches: [Target] = []
     /// Where elements asked for with `frames` are now, nil for those gone.
     var frames: [Int: CGRect?] = [:]
@@ -116,7 +117,10 @@ enum Pages {
             guard let frame = geometry.screen(item["frame"])?.intersection(geometry.area), !frame.isNull else { continue }
             var area = target(item, role: "AXScrollArea", frame: frame, kind: .scroll)
             area.aim = geometry.screenPoint(item["aim"])
-            if let id = area.pageID { boxes[id] = frame }
+            if let id = area.pageID {
+                boxes[id] = frame
+                page.offsets[id] = ScrollPosition(x: PageGeometry.number(item["left"]), y: PageGeometry.number(item["top"]))
+            }
             page.areas.append(area)
         }
         // Inner boxes first, in reading order, then the page itself.

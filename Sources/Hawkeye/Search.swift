@@ -1020,7 +1020,7 @@ final class Search {
     }
 
     /// The clickable elements and scrolling boxes of the page in a browser window, if its reader answers.
-    private static func snapshot(_ window: Walker.Window) -> PageRead? {
+    static func snapshot(_ window: Walker.Window) -> PageRead? {
         Pages.read("snapshot", pid: window.pid, window: window.element, appName: window.appName, rank: window.rank)
     }
 }

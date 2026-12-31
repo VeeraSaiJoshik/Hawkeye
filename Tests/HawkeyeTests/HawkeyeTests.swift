@@ -222,6 +222,25 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct PaneTests {
+    @Test func onlyOneViewMovingWithTheArrowCanTakeOver() {
+        let sidebar = ScrollPosition(y: 0.3)
+        let page = ScrollPosition(x: 10, y: 80)
+        let before = [sidebar, page]
+        let moved = [sidebar, ScrollPosition(x: 10, y: 120)]
+        #expect(ScrollPosition.moved(.down, from: before, to: moved) == 1)
+        #expect(ScrollPosition.moved(.up, from: before, to: moved) == nil)
+        #expect(ScrollPosition.moved(.right, from: before, to: moved) == nil)
+        #expect(ScrollPosition.moved(.down, from: before, to: before) == nil)
+        #expect(ScrollPosition.moved(.down, from: before, to: [.init(y: 0.4), moved[1]]) == nil)
+        #expect(ScrollPosition.moved(.up, from: before, to: [.init(), page]) == nil)
+
+        // A view without a scrollbar exposes movement through a stable child.
+        let start = ScrollPosition(anchor: CGPoint(x: 120, y: 40))
+        let end = ScrollPosition(anchor: CGPoint(x: 200, y: 40))
+        #expect(ScrollPosition.moved(.left, from: [start], to: [end]) == 0)
+        #expect(ScrollPosition.moved(.right, from: [end], to: [start]) == 0)
+    }
+
     @Test func takingOverAnAppArrowKeepsTheHoldAndPassesItsRelease() throws {
         let tap = KeyTap()
         tap.capturing = true
@@ -462,7 +481,8 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         let reply: [String: Any] = [
             "holes": [["x": 0, "y": 500, "w": 200, "h": 100]],
             "areas": [["id": 2, "label": "Page", "frame": ["x": 0, "y": 0, "w": 1000, "h": 600], "page": true],
-                      ["id": 9, "label": "", "frame": ["x": 10, "y": 100, "w": 300, "h": 200], "aim": ["x": 160, "y": 200]]],
+                      ["id": 9, "label": "", "left": 10, "top": 330,
+                       "frame": ["x": 10, "y": 100, "w": 300, "h": 200], "aim": ["x": 160, "y": 200]]],
             "items": [["id": 5, "role": "AXLink", "label": "Feed link 1", "shown": ["x": 20, "y": 110, "w": 80, "h": 16], "scroller": 9,
                        "at": [0.8, 0.25]], // its center is covered: clicked where it shows
                       // Partly outside the viewport: only what shows is kept.
@@ -480,6 +500,8 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(page.covers(CGPoint(x: 900, y: 500)) && !page.covers(CGPoint(x: 350, y: 800)) && !page.covers(CGPoint(x: 100, y: 500)))
         // Inner boxes first, the page last; a box keeps its aim point.
         #expect(page.areas.map(\.pageID) == [9, 2])
+        #expect(page.offsets[9]?.x == 10 && page.offsets[9]?.y == 330)
+        #expect(page.offsets[2]?.y == nil)
         #expect(page.areas[0].aim == CGPoint(x: 500, y: 370) && page.areas[0].kind == .scroll)
         let link = page.items[0]
         #expect(link.frame == CGRect(x: 325, y: 257.5, width: 100, height: 20) && link.element == nil && link.pageID == 5)

@@ -20,9 +20,14 @@ Press any button on screen from the keyboard.
    also straight from the query bubble, before searching: then they start from the app's focused
    control, else the mouse pointer, else the window's corner. A plain arrow returns to the matches.
 
-   Trackpad and mouse scrolling go to the app as usual while Hawkeye stays open, and so do plain
-   arrows until something is highlighted. The highlights follow their controls once the scroll
-   settles; OCR text, which can't be followed, is dropped.
+   **Scroll with an arrow** while the search bubble is open and nothing is highlighted.
+   The first press goes to the app. If Hawkeye sees one area scroll that way, it highlights
+   that area automatically. Keep holding the arrow to speed up, just as with **⌃⌘S**.
+   If nothing visibly scrolls, the app keeps the arrows. You can still use **⌥← / ⌥→**
+   when Hawkeye can't tell which area moved.
+
+   Trackpad and mouse scrolling go to the app as usual while Hawkeye stays open. The highlights
+   follow their controls once the scroll settles. OCR text can't be followed and is dropped.
 
    **⌥← / ⌥→** select the front window's scrollable areas one by one (Dia's sidebar, the
    chat, an artifact panel; Finder's sidebar and file list). The first press picks the area
@@ -230,8 +235,11 @@ swift test                                  # double-tap detector, matching, OCR
   `AXScrollArea`s, web pages and frames (`AXWebArea`), and, inside web pages, boxes laid out
   side by side as columns (Chromium doesn't say which of its boxes scroll), and in Catalyst apps
   groups that offer `AXScroll…ByPage` actions. A box that only
-  wraps another, or is mostly split into areas, gives way to them. The arrow keys post small pixel
-  scroll-wheel steps at the area, marked so the tap lets them through.
+  wraps another, or is mostly split into areas, gives way to them. When search opens,
+  `ScrollProbe.swift` samples scroll bars, the position of content inside native views and
+  Page Reader offsets in the focused window. It checks for movement after a plain arrow
+  reaches the app, skipping text fields and ambiguous results. Once selected, the area
+  receives small pixel scroll-wheel steps marked so the tap lets them through.
 - **Press** (`Press.swift`): menu commands get `AXPress` without opening the menu; controls are
   raised if behind, then pressed (text fields focused, rows clicked). For standalone OCR text,
   Hawkeye brings the app forward and checks the word's pixels again before clicking. If verification
