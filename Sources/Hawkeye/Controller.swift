@@ -454,7 +454,7 @@ final class Controller {
             if model.mode == .search { cycleArea(offset) }
         case (.targeting, .move(let direction, let heldFor)):
             move(direction, heldFor: heldFor)
-        case (_, .scrolled):
+        case (_, .scrolled), (_, .appArrow):
             scrolled()
         case (.targeting, .submit) where model.mode == .scroll:
             if !model.locked { lockArea() }

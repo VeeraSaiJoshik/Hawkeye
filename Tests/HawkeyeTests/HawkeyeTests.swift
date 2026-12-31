@@ -222,6 +222,29 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct PaneTests {
+    @Test func takingOverAnAppArrowKeepsTheHoldAndPassesItsRelease() throws {
+        let tap = KeyTap()
+        tap.capturing = true
+        var commands: [KeyCommand] = []
+        tap.onCommand = { commands.append($0) }
+        let down = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 125, keyDown: true))
+        down.flags = [.maskShift]
+        #expect(tap.receive(.keyDown, down) != nil)
+        #expect(commands == [.scrolled])
+        down.flags = [.maskNumericPad, .maskSecondaryFn]
+        down.timestamp = 1_000_000_000
+        #expect(tap.receive(.keyDown, down) != nil)
+        down.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        down.timestamp += 500_000_000
+        #expect(tap.receive(.keyDown, down) != nil)
+        tap.takesArrows = { true }
+        down.timestamp += 500_000_000
+        #expect(tap.receive(.keyDown, down) == nil)
+        #expect(commands == [.scrolled, .appArrow(.down), .appArrow(.down), .move(.down, heldFor: 1)])
+        #expect(tap.receive(.keyUp, down) != nil)
+        #expect(tap.arrowPressedAt == nil)
+    }
+
     @Test func heldArrowsAccelerateOnlyUntilReleasedOrReversed() throws {
         let tap = KeyTap()
         tap.capturing = true

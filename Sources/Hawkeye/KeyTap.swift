@@ -4,13 +4,14 @@ import ApplicationServices
 enum KeyCommand: Equatable {
     /// `move`: a plain arrow key while something is highlighted: go to the next one that way, or
     /// scroll the selected area. `arrow`: ⌘⇧ + an arrow key, moving to any control nearby.
-    /// `scrolled`: the page moved under the highlights (a scroll gesture, or a plain arrow key
-    /// with nothing highlighted, both of which reach the app).
+    /// `appArrow`: an unmodified arrow passed to the app that might scroll a view.
+    /// `scrolled`: a wheel gesture or modified arrow passed to the app.
     /// `area`: ⌥←/→, the previous or next scrollable area.
     /// `escape`: Esc, which closes Hawkeye but may be followed by a second Esc. `widen`: that
     /// second Esc, or a long hold of ⌘ while Hawkeye is open: search the whole screen.
     case type(String), backspace, clear, submit, cancel, arrow(Nav.Direction), scrolled
     case move(Nav.Direction, heldFor: TimeInterval = 0)
+    case appArrow(Nav.Direction)
     case area(Int), escape, widen
 }
 
@@ -75,7 +76,7 @@ final class KeyTap {
     private var lastFlags: (command: Bool, others: Bool) = (false, false)
     /// Keys whose keyDown was dropped: their keyUp is dropped too.
     private var eaten: Set<Int> = []
-    /// Only uninterrupted repeats of the same captured arrow belong to a hold.
+    /// A hold can start in the app and continue in Hawkeye once a scroll is detected.
     private var arrowDown: (code: Int, time: TimeInterval)?
     /// Identifies the press that owns any queued scroll steps.
     var arrowPressedAt: TimeInterval? { arrowDown?.time }
@@ -313,21 +314,26 @@ final class KeyTap {
             onCommand(.area(code == 124 ? 1 : -1)) // ⌥←/→: cycle the window's scrollable areas
             return nil
         }
-        if !option, let direction = directions[code], takesArrows() {
-            eaten.insert(code)
-            let now = TimeInterval(event.timestamp) / 1_000_000_000
-            if let arrowDown, event.getIntegerValueField(.keyboardEventAutorepeat) != 0 {
-                onCommand(.move(direction, heldFor: max(0, now - arrowDown.time)))
-            } else {
-                arrowDown = (code, now)
-                onCommand(.move(direction))
+        if let direction = directions[code] {
+            let take = !option && takesArrows()
+            let plain = !option && !shift && !event.flags.contains(.maskControl)
+            guard take || plain else {
+                onCommand(.scrolled)
+                return Unmanaged.passUnretained(event)
             }
-            return nil
-        }
-        if directions[code] != nil {
-            // With nothing highlighted, arrows belong to the app: they scroll or move in a list.
-            onCommand(.scrolled)
-            return Unmanaged.passUnretained(event)
+            let now = TimeInterval(event.timestamp) / 1_000_000_000
+            let repeating = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            let start = repeating ? arrowDown?.time ?? now : now
+            arrowDown = (code, start)
+            if take {
+                // The app still needs the keyUp if it received the original keyDown.
+                if !repeating { eaten.insert(code) }
+                onCommand(.move(direction, heldFor: max(0, now - start)))
+                return nil
+            } else {
+                onCommand(.appArrow(direction))
+                return Unmanaged.passUnretained(event)
+            }
         }
         eaten.insert(code)
         switch code {
