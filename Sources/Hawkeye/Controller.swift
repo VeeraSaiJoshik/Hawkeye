@@ -742,13 +742,17 @@ final class Controller {
         let location = CGEvent(source: nil)?.location ?? CGPoint(x: area.frame.midX, y: area.frame.midY)
         let step = Self.scrollStep(direction, heldFor: heldFor)
         let sideways = direction == .left || direction == .right
-        wheel(at: location, by: step, sideways: sideways, times: 6)
+        // A tap gets its full burst. Repeats stop as soon as the press ends.
+        wheel(at: location, by: step, sideways: sideways, times: 6,
+              heldSince: heldFor > 0 ? tap.arrowPressedAt : nil)
         scrolled()
     }
 
-    private func wheel(at location: CGPoint, by step: Int32, sideways: Bool, times: Int) {
+    private func wheel(at location: CGPoint, by step: Int32, sideways: Bool, times: Int,
+                       heldSince: TimeInterval? = nil) {
         for i in 0..<times {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.012) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.012) { [weak self] in
+                if let heldSince, self?.tap.arrowPressedAt != heldSince { return }
                 guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                                           wheel1: sideways ? 0 : step, wheel2: sideways ? step : 0, wheel3: 0) else { return }
                 event.location = location

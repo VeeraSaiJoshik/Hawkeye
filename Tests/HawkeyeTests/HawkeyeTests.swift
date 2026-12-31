@@ -236,19 +236,23 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         down.flags = []
         down.timestamp = 1_000_000_000
         _ = tap.receive(.keyDown, down)
+        let press = try #require(tap.arrowPressedAt)
         down.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
         for time: UInt64 in [1_500_000_000, 2_250_000_000, 3_000_000_000, 8_000_000_000] {
             down.timestamp = time
             _ = tap.receive(.keyDown, down)
         }
         #expect(steps == [-15, -15, -30, -45, -45])
+        #expect(tap.arrowPressedAt == press)
 
         let up = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 126, keyDown: true))
         up.flags = []
         up.timestamp = 8_100_000_000
         _ = tap.receive(.keyDown, up)
         #expect(steps.last == 15)
+        #expect(tap.arrowPressedAt != press)
         _ = tap.receive(.keyUp, up)
+        #expect(tap.arrowPressedAt == nil)
         down.timestamp = 8_200_000_000 // original key still down, repeats resume
         _ = tap.receive(.keyDown, down)
         #expect(steps.last == -15)

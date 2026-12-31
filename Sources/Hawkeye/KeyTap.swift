@@ -77,6 +77,8 @@ final class KeyTap {
     private var eaten: Set<Int> = []
     /// Only uninterrupted repeats of the same captured arrow belong to a hold.
     private var arrowDown: (code: Int, time: TimeInterval)?
+    /// Identifies the press that owns any queued scroll steps.
+    var arrowPressedAt: TimeInterval? { arrowDown?.time }
     /// Until this time, after Esc closed Hawkeye, a second Esc is taken (it widens the search)
     /// instead of reaching the app, where it could dismiss a dialog or leave full screen.
     private var escapeUntil: TimeInterval = 0

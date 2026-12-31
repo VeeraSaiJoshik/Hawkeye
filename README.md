@@ -27,7 +27,8 @@ Press any button on screen from the keyboard.
    **⌥← / ⌥→** select the front window's scrollable areas one by one (Dia's sidebar, the
    chat, an artifact panel; Finder's sidebar and file list). The first press picks the area
    under the pointer, then they cycle left to right. While an area is selected, the **arrow keys** scroll
-   it, and the pointer is moved into it so the trackpad scrolls it too. ⌘⇧ arrows move from it
+   it. Tap for a small step or hold an arrow to scroll faster. The pointer moves into the area
+   so the trackpad scrolls it too. ⌘⇧ arrows move from it
    to the controls inside; Return does nothing on an area.
 
    Only what is actually visible counts: a window fully covered by others is skipped, and so is
@@ -58,6 +59,8 @@ starts a normal search, and a mouse click or a ⌘ shortcut closes Hawkeye.
   - The ring starts on the focused control, else nearest the mouse pointer.
 - **⌃⌘S**: every scrollable area is highlighted. **Arrow keys** choose one, **Return** locks onto
   it, and then the **arrow keys** scroll it (and so does the trackpad: the pointer moves in).
+  Hold an arrow for half a second to start speeding up. Scrolling reaches 3× speed after two
+  seconds. Releasing the key or changing direction resets the speed.
   **Esc** goes back to choosing, and again closes. If only one area scrolls, it's locked straight
   away. ⌃⌘S again closes too.
 
