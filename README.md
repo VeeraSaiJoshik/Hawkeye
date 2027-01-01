@@ -14,8 +14,8 @@ Press any button on screen from the keyboard.
 3. A glass highlight surrounds the match **Return** will press. Its name and position in the
    results appear near the top of the display, moving to the bottom if the control is in the way.
    The **arrow keys** move between the matches: to the nearest one that
-   way, and past the edge on to the menu bar commands. Every match can be reached. (Tab does
-   nothing here.)
+   way, and past the edge on to the menu bar commands. **Tab** and **⇧Tab** cycle through
+   all highlighted targets in order, including overlapping controls.
    **⌘⇧ + arrow keys** move the ring to the nearest clickable control in that direction (any
    button, link, field or row in the same window, web page or app). They work from a match, and
    also straight from the query bubble, before searching: then they start from the app's focused
@@ -256,12 +256,10 @@ swift test                                  # double-tap detector, matching, OCR
   substring. The window list and AX hit tests are fresh for each search. A word on a button, link
   or row can resolve to the control, promoting an icon match to visible text. Scrolling, changing
   scope or mode, pressing a target and closing the overlay invalidate the OCR cache.
-- **⌘⇧ arrows** (`Nav` in `Search.swift`): on the first press the window is walked once more
-  for every visible control. The pick prefers controls in line with the current one (same row
-  for ←/→, same column for ↑/↓), then the nearest center.
-- **Arrows between matches** (`Nav.links`): the same pick, worked out for every match at once.
-  Position alone leaves some items unreachable in crowded layouts, so any that were skipped are
-  spliced in next to their nearest neighbour, and groups with no way out get one.
+- **Arrow navigation** (`Nav` in `Search.swift`) uses two diagonals through the current
+  center to define a 90° sector for each direction. The nearest center by Euclidean distance
+  wins inside that sector. A center exactly on a diagonal qualifies for both adjacent arrows.
+  **⌘⇧ arrows** use the same rule across all visible controls in the window.
 - **Clickable elements** (`Walker.controls`): known control roles and list rows, plus anything
   that says it can be pressed or opened (`AXPress`, `AXOpen`): chats in Messages, icons in
   Finder, web elements with a click handler. Page-sized ones are left out, as web apps often put

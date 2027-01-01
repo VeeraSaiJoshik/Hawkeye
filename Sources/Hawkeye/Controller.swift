@@ -439,6 +439,11 @@ final class Controller {
             return
         }
         cancelScrollProbe()
+        if case .cycle(let step) = command {
+            // Co-located or nested controls may never be the nearest in a sector.
+            if model.phase == .targeting && !model.locked && !reaching { model.move(step) }
+            return
+        }
         if model.mode == .click, model.searching, case .move(let direction, let heldFor) = command {
             if heldFor == 0 && pendingArrows.count < 4 { pendingArrows.append(direction) }
             return

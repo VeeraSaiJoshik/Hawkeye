@@ -178,103 +178,40 @@ enum Match {
 enum Nav {
     enum Direction: Int, CaseIterable {
         case up, down, left, right
-        var opposite: Direction {
-            switch self {
-            case .up: return .down
-            case .down: return .up
-            case .left: return .right
-            case .right: return .left
-            }
-        }
     }
 
-    /// The control to move to from `from`, or nil when nothing lies that way. Controls lined up
-    /// with the current one (sharing a row for ←/→, a column for ↑/↓) win over nearer ones that
-    /// are not; among those, the nearest center wins.
+    /// Two diagonals through the source center bound each arrow's 90° sector.
+    /// A center on the boundary is reachable with either adjacent arrow.
     static func pick(from: CGRect, _ direction: Direction, among candidates: [CGRect]) -> Int? {
         let center = CGPoint(x: from.midX, y: from.midY)
-        var best: (index: Int, score: CGFloat)?
-        for (index, c) in candidates.enumerated() {
-            // Skip the control itself and anything wrapped around it (its row, its group).
-            if c.contains(center) { continue }
-            let along: CGFloat, gap: CGFloat, offset: CGFloat
+        var best: Int?
+        var nearest = CGFloat.infinity
+        var bestOffset = CGFloat.infinity
+        for (index, candidate) in candidates.enumerated() {
+            // Skip the control itself and containers wrapped around it.
+            guard !candidate.contains(center) else { continue }
+            let dx = candidate.midX - center.x, dy = candidate.midY - center.y
+            let forward: CGFloat, offset: CGFloat
             switch direction {
-            case .right: along = c.midX - from.midX
-            case .left: along = from.midX - c.midX
-            case .down: along = c.midY - from.midY
-            case .up: along = from.midY - c.midY
+            case .right: (forward, offset) = (dx, abs(dy))
+            case .left:  (forward, offset) = (-dx, abs(dy))
+            case .down:  (forward, offset) = (dy, abs(dx))
+            case .up:    (forward, offset) = (-dy, abs(dx))
             }
-            guard along > 1 else { continue }
-            if direction == .left || direction == .right {
-                gap = max(0, c.minY - from.maxY, from.minY - c.maxY)
-                offset = abs(c.midY - from.midY)
-            } else {
-                gap = max(0, c.minX - from.maxX, from.minX - c.maxX)
-                offset = abs(c.midX - from.midX)
+            guard forward > 0, offset <= forward else { continue }
+            let distance = hypot(dx, dy)
+            if distance < nearest || (distance == nearest && offset < bestOffset) {
+                best = index
+                nearest = distance
+                bestOffset = offset
             }
-            let score = (gap > 0 ? 100_000 : 0) + along + 2 * gap + 0.2 * offset
-            if best == nil || score < best!.score { best = (index, score) }
         }
-        return best?.index
+        return best
     }
 
-    /// Where each arrow leads from each item: `links[item][direction.rawValue]`, nil at an edge.
-    /// `pick` alone skips some items (one that always loses to a neighbour, one inside another),
-    /// so those are spliced in: A→B becomes A→skipped→B. From any item, the arrows can then
-    /// reach every other one.
+    /// The window map and diagnostic output use exactly the same moves as the overlay.
     static func links(_ frames: [CGRect]) -> [[Int?]] {
-        var links = frames.map { frame in Direction.allCases.map { pick(from: frame, $0, among: frames) } }
-        guard frames.count > 1 else { return links }
-
-        func distance(_ a: Int, _ b: Int) -> CGFloat {
-            let dx = frames[b].midX - frames[a].midX, dy = frames[b].midY - frames[a].midY
-            return dx * dx + dy * dy
-        }
-        func heading(_ a: Int, _ b: Int) -> Direction {
-            let dx = frames[b].midX - frames[a].midX, dy = frames[b].midY - frames[a].midY
-            return abs(dx) > abs(dy) ? (dx > 0 ? .right : .left) : (dy > 0 ? .down : .up)
-        }
-        /// Marks everything reachable from the item, along the links or (backward) against them.
-        func spread(from start: Int, over next: [[Int]], into seen: inout [Bool]) {
-            var stack = [start]
-            seen[start] = true
-            while let i = stack.popLast() {
-                for j in next[i] where !seen[j] {
-                    seen[j] = true
-                    stack.append(j)
-                }
-            }
-        }
-
-        // Skipped items: put each on the way from its nearest reachable neighbour.
-        var seen = [Bool](repeating: false, count: frames.count)
-        spread(from: 0, over: links.map { $0.compactMap { $0 } }, into: &seen)
-        while let skipped = seen.firstIndex(of: false) {
-            let near = frames.indices.filter { seen[$0] }.min { distance($0, skipped) < distance($1, skipped) }!
-            let way = heading(near, skipped)
-            if let onward = links[near][way.rawValue] { links[skipped][way.rawValue] = onward }
-            links[skipped][way.opposite.rawValue] = near
-            links[near][way.rawValue] = skipped
-            spread(from: skipped, over: links.map { $0.compactMap { $0 } }, into: &seen)
-        }
-
-        // Groups the arrows can enter but not leave: their topmost item has nothing above it, so
-        // some arrow there leads nowhere. Let it lead to the nearest item outside.
-        func returning() -> [Bool] {
-            var back = [[Int]](repeating: [], count: frames.count)
-            for (i, ways) in links.enumerated() { for j in ways { if let j { back[j].append(i) } } }
-            var returns = [Bool](repeating: false, count: frames.count)
-            spread(from: 0, over: back, into: &returns)
-            return returns
-        }
-        var returns = returning()
-        while let (item, way) = frames.indices.lazy.filter({ !returns[$0] }).compactMap({ i in
-            links[i].firstIndex(where: { $0 == nil }).map { (i, $0) }
-        }).first {
-            links[item][way] = frames.indices.filter { returns[$0] }.min { distance($0, item) < distance($1, item) }
-            returns = returning()
-        }
-        return links
+        frames.map { frame in Direction.allCases.map { pick(from: frame, $0, among: frames) } }
     }
 }
 

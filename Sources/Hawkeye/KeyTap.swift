@@ -12,7 +12,7 @@ enum KeyCommand: Equatable {
     case type(String), backspace, clear, submit, cancel, arrow(Nav.Direction), scrolled
     case move(Nav.Direction, heldFor: TimeInterval = 0)
     case appArrow(Nav.Direction)
-    case area(Int), escape, widen
+    case area(Int), cycle(Int), escape, widen
 }
 
 /// Keys for Hawkeye's ⌘Tab switcher. `start`: ⌘Tab. `step`: Tab or ⇧Tab
@@ -305,6 +305,11 @@ final class KeyTap {
             }
             onCommand(.cancel) // let ⌘-shortcuts through and step aside
             return Unmanaged.passUnretained(event)
+        }
+        if code == 48, !option, !event.flags.contains(.maskControl) {
+            eaten.insert(code)
+            onCommand(.cycle(shift ? -1 : 1))
+            return nil
         }
         if option, code == 123 || code == 124 {
             eaten.insert(code)

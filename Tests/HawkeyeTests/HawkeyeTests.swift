@@ -215,40 +215,51 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Nav.pick(from: middle, .up, among: grid) == 1)
     }
 
-    @Test func lineBeatsNearnessAndEdgesStop() {
-        // A far button in the same row wins over a near one just below it.
-        let row = [CGRect(x: 400, y: 0, width: 40, height: 20), CGRect(x: 50, y: 30, width: 40, height: 20)]
-        #expect(Nav.pick(from: CGRect(x: 0, y: 0, width: 40, height: 20), .right, among: row) == 0)
-        // Nothing in line: the nearest one that way still counts.
-        #expect(Nav.pick(from: grid[0], .right, among: [grid[4]]) == 0)
-        // Nothing that way at all, and the row wrapped around the button is not a neighbour.
-        #expect(Nav.pick(from: grid[2], .right, among: grid) == nil)
-        #expect(Nav.pick(from: grid[0], .down, among: [CGRect(x: -10, y: -10, width: 300, height: 40)]) == nil)
-    }
-
-    @Test func arrowsReachEveryItemFromEveryOther() {
-        var seed: UInt64 = 7
-        func random(_ range: ClosedRange<Int>) -> Int {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return range.lowerBound + Int((seed >> 33) % UInt64(range.count))
-        }
-        for round in 0..<60 {
-            // Crowded, overlapping and nested boxes, where position alone skips some.
-            let frames = (0..<(2 + round)).map { _ in
-                CGRect(x: random(0...1300), y: random(0...850), width: random(20...300), height: random(14...120))
-            }
-            let links = Nav.links(frames)
-            for start in frames.indices {
-                var seen: Set<Int> = [start], stack = [start]
-                while let i = stack.popLast() {
-                    for j in links[i].compactMap({ $0 }) where seen.insert(j).inserted { stack.append(j) }
+    @Test func directionsFilterBeforeComparingEuclideanDistance() {
+        let origin = CGRect(x: 0, y: 0, width: 20, height: 20)
+        for direction in Nav.Direction.allCases {
+            func item(_ forward: CGFloat, _ sideways: CGFloat) -> CGRect {
+                switch direction {
+                case .right: return origin.offsetBy(dx: forward, dy: sideways)
+                case .left: return origin.offsetBy(dx: -forward, dy: sideways)
+                case .up: return origin.offsetBy(dx: sideways, dy: -forward)
+                case .down: return origin.offsetBy(dx: sideways, dy: forward)
                 }
-                #expect(seen.count == frames.count)
             }
+            let choices = [origin, item(300, 0), item(20, 21), item(50, 48), item(60, -25)]
+            // The last center is 65 points away. The one 50 points ahead is farther,
+            // and the close one at (20, 21) is outside the sector.
+            #expect(Nav.pick(from: origin, direction, among: choices) == 4)
+            #expect(Nav.links(choices)[0][direction.rawValue] == 4)
+            #expect(Nav.pick(from: origin, direction, among: [item(30, -30)]) == 0)
+            #expect(Nav.pick(from: origin, direction, among: [item(20, -21), item(-30, 0)]) == nil)
+            #expect(Nav.pick(from: origin, direction, among: [item(40, 30), item(50, 0)]) == 1)
         }
-        // A plain grid keeps its obvious moves.
+        #expect(Nav.pick(from: grid[0], .down, among: [CGRect(x: -10, y: -10, width: 300, height: 40)]) == nil)
         #expect(Nav.links(grid)[4] == [1, 7, 3, 5])
         #expect(Nav.links(grid)[0] == [nil, 3, nil, 1])
+    }
+
+    @MainActor @Test func tabReachesCoincidentControlsWithoutChangingArrowDirections() throws {
+        let controller = Controller()
+        controller.tap.capturing = true
+        let model = controller.model
+        let items = [grid[0], grid[0], grid[1]].map {
+            Target(element: nil, window: nil, pid: 1, appName: "Test", label: "", role: "AXButton",
+                   frame: $0, rank: 0, quality: 0)
+        }
+        model.mode = .click
+        model.show(items, selecting: 0)
+        model.phase = .targeting
+        #expect(model.neighbour(.left) == nil)
+        #expect(model.neighbour(.right) == 2)
+        let tab = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: true))
+        for (shift, expected) in [(false, 1), (false, 2), (false, 0), (true, 2)] {
+            tab.flags = shift ? [.maskShift] : []
+            #expect(controller.tap.receive(.keyDown, tab) == nil)
+            #expect(controller.tap.receive(.keyUp, tab) == nil)
+            #expect(model.selected == expected)
+        }
     }
 }
 

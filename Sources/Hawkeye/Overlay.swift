@@ -57,9 +57,7 @@ final class Model {
     var notice: String? { didSet { layoutBar() } }
     var searching = false
     var message: String?
-    var targets: [Shown] = [] { didSet { links = nil } }
-    /// Where the arrow keys lead between the matches (see `Nav.links`), worked out when needed.
-    @ObservationIgnored private var links: (indices: [Int], ways: [[Int?]])?
+    var targets: [Shown] = []
     var selected = 0
     /// A control reached with ⌘⇧ + arrow keys. It need not be a match; a plain arrow returns to them.
     var focus: Shown?
@@ -201,17 +199,10 @@ final class Model {
     /// place of their own on screen, so they are left out.
     func neighbour(_ direction: Nav.Direction) -> Int? {
         guard let current else { return nil }
-        if links == nil {
-            let placed = targets.indices.filter { targets[$0].target.kind != .menu }
-            links = (placed, Nav.links(placed.map { targets[$0].target.exposed ?? targets[$0].target.frame }))
-        }
-        guard let links else { return nil }
-        if focus == nil, let i = links.indices.firstIndex(of: selected) {
-            return links.ways[i][direction.rawValue].map { links.indices[$0] }
-        }
-        // On a control reached with ⌘⇧ + arrows: the nearest match that way.
-        return Nav.pick(from: current.target.frame, direction, among: links.indices.map { targets[$0].target.frame })
-            .map { links.indices[$0] }
+        let placed = targets.indices.filter { targets[$0].target.kind != .menu }
+        let frames = placed.map { targets[$0].target.exposed ?? targets[$0].target.frame }
+        return Nav.pick(from: current.target.exposed ?? current.target.frame, direction, among: frames)
+            .map { placed[$0] }
     }
 
     /// The next match in order, leaving any control reached with ⌘⇧ + arrows.
