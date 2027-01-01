@@ -361,12 +361,14 @@ final class Walker {
     /// window scope, only the front app's focused window, unless it has none (the desktop, say):
     /// then every window.
     func windows(_ scope: Search.Scope = .screen) -> [Window] {
-        let all = allWindows()
-        guard scope == .window, let first = all.first, first.focused else { return all }
-        return [first]
+        allWindows(stopAtFocus: scope == .window)
     }
 
-    private func allWindows() -> [Window] {
+    /// Keep the full compositor list for occlusion, but don't wait on unrelated
+    /// apps' AX servers when navigating controls inside a known app.
+    func windows(of pid: pid_t) -> [Window] { allWindows(only: pid) }
+
+    private func allWindows(only: pid_t? = nil, stopAtFocus: Bool = false) -> [Window] {
         let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         let mine = getpid()
@@ -387,8 +389,10 @@ final class Walker {
         displays = ids.prefix(Int(count)).map { CGDisplayBounds($0) }
 
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        var pids: [pid_t] = front.map { [$0] } ?? []
-        for entry in listed where !pids.contains(entry.pid) { pids.append(entry.pid) }
+        var pids: [pid_t] = (only ?? front).map { [$0] } ?? []
+        if only == nil {
+            for entry in listed where !pids.contains(entry.pid) { pids.append(entry.pid) }
+        }
 
         var result: [Window] = []
         var used: Set<Int> = []
@@ -411,8 +415,10 @@ final class Walker {
                 let isFocused = pid == front && focused.map { CFEqual($0, window) } == true
                 if pid == front { rank -= 100_000 }
                 if isFocused { rank -= 100_000 }
-                result.append(Window(element: window, pid: pid, appName: name, frame: frame,
-                                     exposed: exposed, rank: rank, cgIndex: match.index, focused: isFocused))
+                let candidate = Window(element: window, pid: pid, appName: name, frame: frame,
+                                       exposed: exposed, rank: rank, cgIndex: match.index, focused: isFocused)
+                if stopAtFocus && isFocused { return [candidate] }
+                result.append(candidate)
             }
         }
         return result.sorted { $0.rank < $1.rank }
@@ -966,9 +972,8 @@ final class Search {
                        done: @escaping (_ window: AXUIElement?, _ bounds: CGRect, _ start: CGRect?, _ items: [Target]) -> Void) {
         queue.async {
             let walker = Walker(query: "", everything: true)
-            let windows = walker.windows()
             guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                  let window = windows.first(where: { $0.pid == pid }) else {
+                  let window = walker.windows(of: pid).first else {
                 DispatchQueue.main.async { done(nil, .zero, nil, []) }
                 return
             }
@@ -996,7 +1001,7 @@ final class Search {
         queue.async {
             let walker = Walker(query: "", everything: true)
             guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                  let window = walker.windows().first(where: { $0.pid == pid }) else {
+                  let window = walker.windows(of: pid).first else {
                 DispatchQueue.main.async { done(nil, []) }
                 return
             }
@@ -1011,7 +1016,9 @@ final class Search {
         queue.async {
             let walker = Walker(query: "", everything: true)
             var items: [Target] = []
-            if let found = walker.windows().first(where: { CFEqual($0.element, window) }) {
+            var pid: pid_t = 0
+            if AXUIElementGetPid(window, &pid) == .success,
+               let found = walker.windows(of: pid).first(where: { CFEqual($0.element, window) }) {
                 walker.page = Self.snapshot(found)
                 items = walker.controls(found)
             }

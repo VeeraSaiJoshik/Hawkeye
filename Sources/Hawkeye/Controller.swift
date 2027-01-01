@@ -164,9 +164,7 @@ final class Controller {
         model.searching = true
         if mode == .windows { return collectWindows() }
         if mode == .click {
-            collectClickables()
-            // An app that just started building its accessibility tree can answer in part at first.
-            return refreshClickables(after: 1)
+            return collectClickables(initial: true)
         }
         collecting += 1
         let token = collecting
@@ -320,13 +318,17 @@ final class Controller {
 
     /// Highlight every clickable element. The ring stays on `current` if it is still there, else
     /// goes to what is nearest to it; at first, to the focused control or the mouse pointer.
-    private func collectClickables(keeping current: Target? = nil) {
+    private func collectClickables(keeping current: Target? = nil, initial: Bool = false) {
         collecting += 1
         let token = collecting
         search.frontControls { [weak self] _, bounds, focused, items in
             guard let self, self.collecting == token, self.isOpen, self.model.mode == .click else { return }
+            // A cold AX tree can take over a second. Starting the follow-up scan
+            // earlier invalidates the first result before it ever reaches the UI.
+            if initial { self.refreshClickables(after: 1) }
             self.model.searching = false
             guard !items.isEmpty else {
+                self.pendingArrows.removeAll()
                 self.model.clearResults()
                 self.model.phase = .typing
                 self.model.message = "Nothing to click here"
@@ -341,6 +343,8 @@ final class Controller {
             } ?? current?.pageID.flatMap { id in items.firstIndex { $0.pageID == id } }
             self.model.show(items, selecting: same ?? Self.nearest(to: current?.frame ?? focused ?? pointer, among: items))
             self.model.phase = .targeting
+            for direction in self.pendingArrows { self.move(direction) }
+            self.pendingArrows.removeAll()
         }
     }
 
@@ -435,6 +439,10 @@ final class Controller {
             return
         }
         cancelScrollProbe()
+        if model.mode == .click, model.searching, case .move(let direction, let heldFor) = command {
+            if heldFor == 0 && pendingArrows.count < 4 { pendingArrows.append(direction) }
+            return
+        }
         if model.mode == .windows {
             switch command {
             case .escape, .cancel: close()
@@ -868,6 +876,7 @@ final class Controller {
 
     func close() {
         guard model.phase != .hidden else { return }
+        refreshing?.cancel()
         cancelScrollProbe()
         areas = []
         collecting += 1
