@@ -123,11 +123,13 @@ app to quit normally and waits up to 15 seconds. It never forces the app to quit
 Relaunching a player can interrupt playback.
 
 Open **App Access** again to see the result. **CDP unverified** means Hawkeye found a
-Chromium framework. **CDP connected** means the app answered the Chrome DevTools
-Protocol handshake and the reader reached a visible document. Try triple-tapping ⌘
-to navigate its controls. If the document was still loading, choose **Retry**.
-If CDP is unavailable, Hawkeye still requests renderer accessibility and
-can search visible text using OCR. Support varies by app and version.
+Chromium framework. **CDP connected** means Hawkeye has mapped controls from a
+Chrome DevTools Protocol snapshot to the app’s focused window during this launch.
+**No controls verified** means the protocol answered but targeting hasn’t been
+verified yet. Bring the app forward and triple-tap **⌘** to navigate with the
+arrow keys, or choose **Retry**. A later scan can verify a slow-loading app.
+Hawkeye uses macOS Accessibility when a snapshot is empty or incomplete. Text
+search can also use OCR. Support varies by app and version.
 
 Hawkeye looks at running apps and the top level of both Applications folders. It
 remembers which app versions worked. A connection lasts for that launch. To stop

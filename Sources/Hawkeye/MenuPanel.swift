@@ -302,11 +302,11 @@ private struct AppRow: View {
         switch access.status(app) {
         case .ready: return "CDP connected"
         case .unavailable: return "CDP unavailable · Accessibility"
-        case .noPage: return "CDP detected · Waiting for page"
+        case .noPage: return "CDP detected · No controls verified"
         case .starting: return "Opening…"
         case nil:
             if app.engine == .dia { return "Page Reader extension" }
-            if access.verified(app) { return "CDP verified previously" }
+            if access.verified(app) { return "CDP disconnected · Connected previously" }
             return "\(app.engine.rawValue) · CDP unverified"
         }
     }

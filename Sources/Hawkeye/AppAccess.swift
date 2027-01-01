@@ -172,28 +172,42 @@ final class AppAccess {
 
     private func check(_ app: AccessApp, reader: DesktopReader) {
         busy[app.id] = "Checking CDP…"
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let until = ProcessInfo.processInfo.systemUptime + 10
-            var status = Status.unavailable
-            if reader.pipe.call("Browser.getVersion", until: until)?["protocolVersion"] is String {
-                status = .noPage
-                while ProcessInfo.processInfo.systemUptime < until {
-                    if reader.request(["op": "check"], timeout: 1)?["ready"] as? Bool == true {
-                        status = .ready
-                        break
-                    }
-                    Thread.sleep(forTimeInterval: 0.25)
-                }
-            }
-            DispatchQueue.main.async {
-                guard let self, self.active[app.id]?.reader === reader else { return }
+        Task { @MainActor [weak self] in
+            let connected = await Task.detached {
+                reader.pipe.call("Browser.getVersion", until: ProcessInfo.processInfo.systemUptime + 10)?["protocolVersion"] is String
+            }.value
+            guard let self, self.active[app.id]?.reader === reader else { return }
+            guard connected else {
                 self.busy[app.id] = nil
-                if status == .ready {
-                    reader.register()
-                    UserDefaults.standard.set(app.version, forKey: app.verificationKey)
-                }
-                self.active[app.id]?.status = status
+                self.active[app.id]?.status = .unavailable
+                return
             }
+            // Keep the reader available if launch finishes in the background.
+            // The first successful navigation can complete verification later.
+            self.active[app.id]?.status = .noPage
+            reader.onControls = { [weak self, weak reader] in
+                guard let self, let reader, self.active[app.id]?.reader === reader else { return }
+                reader.onControls = nil
+                self.active[app.id]?.status = .ready
+                self.busy[app.id] = nil
+                UserDefaults.standard.set(app.version, forKey: app.verificationKey)
+            }
+            reader.register()
+            let pid = reader.pipe.pid
+            let until = ProcessInfo.processInfo.systemUptime + 10
+            while ProcessInfo.processInfo.systemUptime < until {
+                guard self.active[app.id]?.reader === reader, self.status(app) == .noPage else { return }
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                    await Task.detached {
+                        let walker = Walker(query: "")
+                        if let window = walker.windows(of: pid).first(where: \.focused) {
+                            _ = Search.snapshot(window)
+                        }
+                    }.value
+                }
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+            if self.active[app.id]?.reader === reader { self.busy[app.id] = nil }
         }
     }
 }

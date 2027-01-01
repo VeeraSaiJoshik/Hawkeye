@@ -29,7 +29,6 @@ final class DesktopReader {
         return """
         function (op, args) {
             if (document.visibilityState !== 'visible' || !document.documentElement) return null;
-            if (op === 'check') return { ready: true };
             if (!document.hasFocus()) return null;
             function read(\(source[start.upperBound...])
             const result = read(op, args);
@@ -40,6 +39,8 @@ final class DesktopReader {
     }()
 
     let pipe: AppPipe
+    /// Delivered on the main queue after a snapshot maps to visible controls.
+    var onControls: (() -> Void)?
     private let lock = NSLock()
     private var sessions: [String: String] = [:]
 
@@ -47,7 +48,7 @@ final class DesktopReader {
 
     func request(_ body: Object, timeout: TimeInterval) -> Object? {
         let end = ProcessInfo.processInfo.systemUptime + timeout
-        guard let op = body["op"] as? String, ["check", "snapshot", "find", "frames"].contains(op),
+        guard let op = body["op"] as? String, ["snapshot", "find", "frames"].contains(op),
               let script = Self.script, lock.lock(before: Date().addingTimeInterval(timeout)) else { return nil }
         defer { lock.unlock() }
         guard let targets = pipe.call("Target.getTargets", until: end)?["targetInfos"] as? [Object] else { return nil }

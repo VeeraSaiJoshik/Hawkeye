@@ -367,7 +367,7 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(commands == [.move(.right), .submit])
     }
 
-    @Test func controlCommandArrowsFocusWindowsButLeaveThePickerAndOtherArrowsAlone() throws {
+    @MainActor @Test func controlCommandArrowsFocusWindowsButLeaveThePickerAndOtherArrowsAlone() throws {
         let tap = KeyTap()
         var focus: [Nav.Direction] = []
         var commands: [KeyCommand] = []
@@ -391,7 +391,7 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(commands == [.cancel, .move(.right)])
     }
 
-    @Test func menuShortcutTogglesOnceAndLeavesCommandCommaToTheApp() throws {
+    @MainActor @Test func menuShortcutTogglesOnceAndLeavesCommandCommaToTheApp() throws {
         let tap = KeyTap()
         var toggles = 0
         tap.onMenu = { toggles += 1 }
@@ -407,7 +407,7 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(toggles == 1)
     }
 
-    @Test func holdingControlCommandPeeksUntilReleasedOrUsedForAnotherShortcut() throws {
+    @MainActor @Test func holdingControlCommandPeeksUntilReleasedOrUsedForAnotherShortcut() throws {
         let tap = KeyTap()
         var peeks: [KeyTap.Peek] = []
         tap.onPeek = { peeks.append($0) }
@@ -474,6 +474,23 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct PageReaderTests {
+    @Test func emptyOrPartialDocumentsLeaveMissingTargetsToAccessibility() {
+        let geometry = PageGeometry(area: CGRect(x: 0, y: 0, width: 600, height: 400), scale: 1)
+        let window = AXUIElementCreateApplication(1)
+        func read(_ reply: [String: Any]) -> PageRead {
+            Pages.build(reply, geometry, query: nil, pid: 1, window: window, appName: "Player", rank: 0)
+        }
+        let point = CGPoint(x: 40, y: 40)
+        #expect(!read([:]).covers(point))
+        let scrollOnly = read(["areas": [["id": 1, "frame": ["x": 0, "y": 0, "w": 600, "h": 400]]]])
+        #expect(scrollOnly.covers(point, scrolling: true))
+        #expect(!scrollOnly.covers(point))
+        let partial = read(["partial": true, "items": [["id": 2, "shown": ["x": 10, "y": 10, "w": 80, "h": 60]]]])
+        #expect(partial.covers(point))
+        #expect(!partial.covers(CGPoint(x: 300, y: 200)))
+        #expect(!partial.replacesAX())
+    }
+
     @Test func desktopReaderRequiresMatchingWindowAndContentSize() {
         let outer = ["x": 200, "y": 80, "w": 1200, "h": 830]
         let window = CGRect(x: 200, y: 80, width: 1200, height: 830)

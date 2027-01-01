@@ -438,7 +438,9 @@ final class Walker {
     }
 
     /// Whether the page reader answers for what is here, instead of Accessibility.
-    private func fromPage(_ frame: CGRect) -> Bool { page?.covers(CGPoint(x: frame.midX, y: frame.midY)) ?? false }
+    private func fromPage(_ frame: CGRect, scrolling: Bool = false) -> Bool {
+        page?.covers(CGPoint(x: frame.midX, y: frame.midY), scrolling: scrolling) ?? false
+    }
 
     /// The page's own elements that show: none hidden behind another window.
     func pageTargets(_ targets: [Target], in window: Window) -> [Target] {
@@ -497,7 +499,7 @@ final class Walker {
         let sized = !frame.isNull && frame.width >= 2 && frame.height >= 2
         // Scrolled away or outside the window: nothing below is visible either.
         if sized && !frame.intersects(clip) { return }
-        if role == "AXWebArea", let page, page.whole, Self.close(frame, page.area) { return }
+        if role == "AXWebArea", let page, page.holes.isEmpty, page.replacesAX(), Self.close(frame, page.area) { return }
 
         // Each name with whether it is drawn as text (a title, a value, a placeholder) or only
         // describes an icon (its accessibility label or tooltip). Static text draws its label.
@@ -639,7 +641,8 @@ final class Walker {
             nodes += 1
             if nodes >= 12_000 || nodes % 100 == 0 && Date() >= budget { stopped = true }
             guard !stopped, depth < 80 else { return }
-            if node.role == "AXWebArea", let page = self.page, page.whole, Self.close(node.frame, page.area) { return }
+            if node.role == "AXWebArea", let page = self.page, page.holes.isEmpty,
+               page.replacesAX(scrolling: true), Self.close(node.frame, page.area) { return }
             let web = web || node.role == "AXWebArea"
             if node.role == "AXScrollArea" || node.role == "AXWebArea" { found.append((node.element, node.label, node.frame)) }
             var inScroller = inScroller || node.role == "AXScrollArea"
@@ -665,7 +668,8 @@ final class Walker {
         let shown = found.map { $0.frame.intersection(window.frame) }
         return Panes.pick(shown).compactMap { i in
             let frame = shown[i]
-            guard visible(CGPoint(x: frame.midX, y: frame.midY), cgIndex: window.cgIndex), !fromPage(frame) else { return nil }
+            guard visible(CGPoint(x: frame.midX, y: frame.midY), cgIndex: window.cgIndex),
+                  !fromPage(frame, scrolling: true) else { return nil }
             return Target(element: found[i].element, window: window.element, pid: window.pid, appName: window.appName,
                           label: found[i].label, role: "AXScrollArea", frame: frame, rank: window.rank,
                           quality: 0, kind: .scroll)
