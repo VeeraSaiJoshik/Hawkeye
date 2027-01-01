@@ -25,6 +25,8 @@ final class Controller {
     /// (they don't move when their content does); dropped on a press, a search or closing.
     private var areas: [Target] = []
     private var areasLoading = false
+    private var scrollProbe: Task<ScrollProbe?, Never>?
+    private var arrowCheck: (direction: Nav.Direction, task: Task<Void, Never>)?
     /// Counts requests for a window's scrollable areas or clickable elements, so a late answer is dropped.
     private var collecting = 0
     private var refreshing: DispatchWorkItem?
@@ -131,7 +133,10 @@ final class Controller {
         model.scope = scope
         model.mode = mode
         overlay.show(model)
-        if mode == .search { search.prepareOCR(scope) }
+        if mode == .search {
+            search.prepareOCR(scope)
+            prepareScrollProbe()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [model] in
             if model.phase == .emerging { model.phase = .typing }
         }
@@ -331,7 +336,7 @@ final class Controller {
             let pointer = CGRect(origin: bounds.contains(mouse) ? mouse : CGPoint(x: bounds.midX, y: bounds.midY), size: .zero)
             let same = current?.element.flatMap { element in
                 items.firstIndex { $0.element.map { CFEqual($0, element) } ?? false }
-            }
+            } ?? current?.pageID.flatMap { id in items.firstIndex { $0.pageID == id } }
             self.model.show(items, selecting: same ?? Self.nearest(to: current?.frame ?? focused ?? pointer, among: items))
             self.model.phase = .targeting
         }
@@ -359,7 +364,7 @@ final class Controller {
     /// or list (or there is none): scroll it half a page first, and go on to what comes into view.
     /// If it was already at its end, go to `next`.
     private func reach(_ direction: Nav.Direction, else next: Int?) {
-        guard let current = model.current?.target, let element = current.element else { return }
+        guard let current = model.current?.target, current.element != nil || current.pageID != nil else { return }
         reaching = true
         let saved = CGEvent(source: nil)?.location
         let distance = (current.scroller?.height ?? 800) / 2 * (direction == .down ? -1 : 1)
@@ -372,7 +377,7 @@ final class Controller {
         collecting += 1
         let token = collecting
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.search.frontControls(following: element) { [weak self] _, _, frame, items in
+            self?.search.frontControls(following: current) { [weak self] _, _, frame, items in
                 guard let self else { return }
                 self.reaching = false
                 if let saved {
@@ -397,11 +402,12 @@ final class Controller {
     private func lockArea() {
         guard let area = model.current?.target else { return }
         model.locked = true
-        point(at: area.frame)
+        point(at: area)
     }
 
     /// Drop the results and go back to the query bar.
     private func clearSearch() {
+        cancelScrollProbe()
         cancelWindowSelection()
         cancelTextPress()
         search.cancel()
@@ -421,10 +427,16 @@ final class Controller {
     }
 
     func handle(_ command: KeyCommand) {
+        if case .appArrow(let direction) = command {
+            scrolled()
+            detectScroll(direction)
+            return
+        }
+        cancelScrollProbe()
         if model.mode == .windows {
             switch command {
             case .escape, .cancel: close()
-            case .move(let direction):
+            case .move(let direction, _):
                 if model.phase == .targeting { move(direction) }
                 else if model.searching && model.phase != .pressing { pendingArrows.append(direction) }
             case .submit where model.phase == .targeting: chooseWindow()
@@ -452,8 +464,8 @@ final class Controller {
             if model.mode == .search { step(direction) } else { move(direction) }
         case (.typing, .area(let offset)), (.targeting, .area(let offset)):
             if model.mode == .search { cycleArea(offset) }
-        case (.targeting, .move(let direction)):
-            move(direction)
+        case (.targeting, .move(let direction, let heldFor)):
+            move(direction, heldFor: heldFor)
         case (_, .scrolled):
             scrolled()
         case (.targeting, .submit) where model.mode == .scroll:
@@ -596,6 +608,7 @@ final class Controller {
             guard let self, self.model.phase == .pressing, self.model.current?.id == id else { return }
             self.model.reset()
             self.model.phase = .typing
+            self.prepareScrollProbe()
             self.search.prepareOCR(self.model.scope)
         }
     }
@@ -603,9 +616,9 @@ final class Controller {
     /// A plain arrow key: the nearest highlighted match that way. Menu commands have no place of
     /// their own on screen: they follow past the edge of the matches, one after the other, and
     /// lead back to the best match. On a scrollable area, scroll it.
-    private func move(_ direction: Nav.Direction) {
+    private func move(_ direction: Nav.Direction, heldFor: TimeInterval = 0) {
         guard model.phase == .targeting, let current = model.current else { return }
-        if selectedArea != nil { return scroll(direction) }
+        if selectedArea != nil { return scroll(direction, heldFor: heldFor) }
         if model.mode == .click {
             guard !reaching else { return }
             let next = model.neighbour(direction)
@@ -676,6 +689,40 @@ final class Controller {
         return CGRect(origin: point, size: CGSize(width: 1, height: 1))
     }
 
+    private func prepareScrollProbe() {
+        guard scrollProbe == nil else { return }
+        scrollProbe = Task.detached(priority: .userInitiated) { ScrollProbe() }
+    }
+
+    private func cancelScrollProbe() {
+        arrowCheck?.task.cancel()
+        arrowCheck = nil
+        scrollProbe?.cancel()
+        scrollProbe = nil
+    }
+
+    /// Leave the first arrow with the app. Only subsequent events scroll through Hawkeye.
+    private func detectScroll(_ direction: Nav.Direction) {
+        guard model.mode == .search, model.phase == .typing || model.phase == .emerging,
+              !areasLoading, !navLoading, arrowCheck?.direction != direction else { return }
+        prepareScrollProbe()
+        arrowCheck?.task.cancel()
+        let check = Task { @MainActor [weak self, scrollProbe] in
+            let probe = await scrollProbe?.value
+            try? await Task.sleep(for: .milliseconds(110))
+            let index = await probe?.moved(direction)
+            guard let self, !Task.isCancelled else { return }
+            self.arrowCheck = nil
+            guard let probe, let index, self.model.phase == .typing, self.model.mode == .search,
+                  self.tap.capturing, !self.model.searching,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == probe.areas[index].pid else { return }
+            self.cancelScrollProbe()
+            self.areas = probe.areas
+            self.selectArea(at: index)
+        }
+        arrowCheck = (direction, check)
+    }
+
     /// ⌥←/→: put the ring on the front window's previous or next scrollable area. The first
     /// press picks the area under the pointer (else the first or last one); then it cycles.
     private func cycleArea(_ offset: Int) {
@@ -705,35 +752,58 @@ final class Controller {
             let mouse = CGEvent(source: nil)?.location ?? .zero
             index = areas.firstIndex { $0.frame.contains(mouse) } ?? (offset > 0 ? 0 : areas.count - 1)
         }
+        selectArea(at: index)
+    }
+
+    private func selectArea(at index: Int) {
         var area = areas[index]
         area.detail = "\(area.appName) · scroll area \(index + 1) of \(areas.count)"
         model.message = nil
         model.land(on: area)
         model.phase = .targeting
         // Scrolling goes to what is under the pointer, so the trackpad scrolls this area too.
-        point(at: area.frame)
+        point(at: area)
     }
 
-    private func point(at frame: CGRect) {
-        guard let mouse = CGEvent(source: nil)?.location, !frame.insetBy(dx: 8, dy: 8).contains(mouse) else { return }
-        CGWarpMouseCursorPosition(CGPoint(x: frame.midX, y: frame.midY))
+    /// Put the pointer over an area, where the wheel reaches it: a page's box says where that is
+    /// (its middle may belong to a box inside it).
+    private func point(at area: Target) {
+        guard let mouse = CGEvent(source: nil)?.location else { return }
+        if let aim = area.aim {
+            guard hypot(mouse.x - aim.x, mouse.y - aim.y) > 1 else { return }
+            CGWarpMouseCursorPosition(aim)
+        } else {
+            guard !area.frame.insetBy(dx: 8, dy: 8).contains(mouse) else { return }
+            CGWarpMouseCursorPosition(CGPoint(x: area.frame.midX, y: area.frame.midY))
+        }
         CGAssociateMouseAndMouseCursorPosition(1)
     }
 
+    /// Keep the first half second precise, then ramp to triple speed after two seconds.
+    static func scrollStep(_ direction: Nav.Direction, heldFor: TimeInterval) -> Int32 {
+        let progress = min(1, max(0, (heldFor - 0.5) / 1.5))
+        let pixels = Int32((15 + 30 * progress).rounded())
+        return direction == .down || direction == .right ? -pixels : pixels
+    }
+
     /// An arrow on a selected area: a short burst of small scroll steps there, so held keys glide.
-    private func scroll(_ direction: Nav.Direction) {
+    private func scroll(_ direction: Nav.Direction, heldFor: TimeInterval) {
         guard let area = selectedArea else { return }
-        point(at: area.frame)
+        point(at: area)
         let location = CGEvent(source: nil)?.location ?? CGPoint(x: area.frame.midX, y: area.frame.midY)
-        let step: Int32 = direction == .down || direction == .right ? -15 : 15
+        let step = Self.scrollStep(direction, heldFor: heldFor)
         let sideways = direction == .left || direction == .right
-        wheel(at: location, by: step, sideways: sideways, times: 6)
+        // A tap gets its full burst. Repeats stop as soon as the press ends.
+        wheel(at: location, by: step, sideways: sideways, times: 6,
+              heldSince: heldFor > 0 ? tap.arrowPressedAt : nil)
         scrolled()
     }
 
-    private func wheel(at location: CGPoint, by step: Int32, sideways: Bool, times: Int) {
+    private func wheel(at location: CGPoint, by step: Int32, sideways: Bool, times: Int,
+                       heldSince: TimeInterval? = nil) {
         for i in 0..<times {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.012) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.012) { [weak self] in
+                if let heldSince, self?.tap.arrowPressedAt != heldSince { return }
                 guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                                           wheel1: sideways ? 0 : step, wheel2: sideways ? step : 0, wheel3: 0) else { return }
                 event.location = location
@@ -774,6 +844,7 @@ final class Controller {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.model.mode == .search else { return }
             if self.model.phase == .typing, !self.model.searching {
+                self.prepareScrollProbe()
                 return self.search.prepareOCR(self.model.scope)
             }
             guard self.model.phase == .targeting else { return }
@@ -795,6 +866,7 @@ final class Controller {
 
     func close() {
         guard model.phase != .hidden else { return }
+        cancelScrollProbe()
         areas = []
         collecting += 1
         tap.capturing = false

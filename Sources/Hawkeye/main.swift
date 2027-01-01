@@ -320,16 +320,24 @@ func inspected(_ flag: String, _ walker: Walker) -> Walker.Window {
     return window
 }
 
+/// The Page Reader's view of a browser window's page, unless `--no-page`.
+func readPage(_ window: Walker.Window) -> PageRead? {
+    if arguments.contains("--no-page") { return nil }
+    return Pages.read("snapshot", pid: window.pid, window: window.element, appName: window.appName, rank: window.rank)
+}
+
 /// `Hawkeye --controls [app]`: list the controls the arrow keys can reach in a window.
 func controls() -> Never {
     let walker = Walker(query: "", everything: true)
     let window = inspected("--controls", walker)
     let start = Date()
+    walker.page = readPage(window)
     let items = walker.controls(window)
-    print("\(window.appName): \(items.count) controls in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
-    for item in items.prefix(40) {
-        print(String(format: "  %@ \"%@\" at (%.0f, %.0f) %.0f×%.0f", item.role, String(item.label.prefix(40)),
-                     item.frame.minX, item.frame.minY, item.frame.width, item.frame.height))
+    print("\(window.appName): \(items.count) controls in \(Int(Date().timeIntervalSince(start) * 1000)) ms"
+          + (walker.page.map { " (page: \($0.items.count) from the Page Reader)" } ?? ""))
+    for item in items.prefix(60) {
+        print(String(format: "  %@%@ \"%@\" at (%.0f, %.0f) %.0f×%.0f", item.pageID == nil ? "" : "page ", item.role,
+                     String(item.label.prefix(40)), item.frame.minX, item.frame.minY, item.frame.width, item.frame.height))
     }
     let linking = Date()
     let links = Nav.links(items.map(\.frame))
@@ -342,11 +350,13 @@ func areas() -> Never {
     let walker = Walker(query: "", everything: true)
     let window = inspected("--areas", walker)
     let start = Date()
+    walker.page = readPage(window)
     let items = walker.scrollAreas(window)
     print("\(window.appName): \(items.count) scrollable areas in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
     for item in items {
-        print(String(format: "  \"%@\" at (%.0f, %.0f) %.0f×%.0f", String(item.label.prefix(40)),
-                     item.frame.minX, item.frame.minY, item.frame.width, item.frame.height))
+        print(String(format: "  %@\"%@\" at (%.0f, %.0f) %.0f×%.0f%@", item.pageID == nil ? "" : "page ", String(item.label.prefix(40)),
+                     item.frame.minX, item.frame.minY, item.frame.width, item.frame.height,
+                     item.aim.map { String(format: ", aim (%.0f, %.0f)", $0.x, $0.y) } ?? ""))
     }
     exit(0)
 }
@@ -363,6 +373,34 @@ func mouseStats() -> Never {
     exit(0)
 }
 
+/// `Hawkeye --dom [ping | snapshot | find <word>]`: ask the page reader in the frontmost browser
+/// (or the first one found), and print its answer with the round trip time.
+func dom() -> Never {
+    let i = arguments.firstIndex(of: "--dom")!
+    let op = i + 1 < arguments.count ? arguments[i + 1] : "ping"
+    var body: [String: Any] = ["op": op]
+    if op == "find", i + 2 < arguments.count { body["query"] = arguments[i + 2] }
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let sockets = (try? FileManager.default.contentsOfDirectory(atPath: PageLink.directory)) ?? []
+    let pids = sockets.compactMap { pid_t($0.replacingOccurrences(of: ".sock", with: "")) }
+    guard let pid = pids.first(where: { $0 == front }) ?? pids.first else {
+        print("No page reader connected. Load the extension in the browser (see README).")
+        exit(1)
+    }
+    let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "pid \(pid)"
+    let start = Date()
+    guard let reply = PageLink.request(pid, body, timeout: 2) else { print("\(name): no answer"); exit(1) }
+    let ms = Int(Date().timeIntervalSince(start) * 1000)
+    let data = try! JSONSerialization.data(withJSONObject: reply, options: [.prettyPrinted, .sortedKeys])
+    print("\(name) answered in \(ms) ms")
+    print(String(decoding: data, as: UTF8.self))
+    exit(0)
+}
+
+// Started by a browser as the page reader's helper: nothing else of Hawkeye runs (no ⌘Tab
+// watcher, no menu bar item). The first argument is the extension's origin.
+if CommandLine.arguments.dropFirst().first?.hasPrefix("chrome-extension://") == true { PageLink.serve() }
+
 let arguments = CommandLine.arguments
 if let i = arguments.firstIndex(of: "--watch-cmd-tab"), i + 1 < arguments.count, let pid = pid_t(arguments[i + 1]) {
     SystemSwitcher.watch(pid)
@@ -377,6 +415,7 @@ if let i = arguments.firstIndex(of: "--dump"), i + 1 < arguments.count { dump(ar
 if arguments.contains("--controls") { controls() }
 if arguments.contains("--areas") { areas() }
 if arguments.contains("--mouse-stats") { mouseStats() }
+if arguments.contains("--dom") { dom() }
 
 let app = NSApplication.shared
 let delegate = AppDelegate()

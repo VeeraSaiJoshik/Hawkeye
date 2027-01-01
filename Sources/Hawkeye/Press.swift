@@ -77,7 +77,11 @@ enum Presser {
     }
 
     private static func perform(_ target: Target) {
-        guard let element = target.element else { return }
+        // An element of a web page, read by the Page Reader: click it where it shows.
+        guard let element = target.element else {
+            if target.pageID != nil || target.kind == .control { click(target.clickPoint) }
+            return
+        }
         if Walker.textRoles.contains(target.role) {
             if AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success { return }
         } else if !Walker.rowRoles.contains(target.role) {

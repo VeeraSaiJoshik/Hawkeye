@@ -35,6 +35,20 @@ struct Target {
     var word: ScreenText.Word? = nil
     /// Window navigation uses the exposed portion. The ring still outlines the whole window.
     var exposed: CGRect? = nil
+    /// An element of a web page read by the Page Reader extension (no AX element): pressed by a
+    /// click at its center, and followed after a scroll by asking the page where it went.
+    var pageID: Int? = nil
+    /// For a scrolling box in a page: a point where the wheel reaches it rather than a box inside.
+    var aim: CGPoint? = nil
+    /// For a page element: where to click it, as a fraction of its frame (so it survives a
+    /// scroll), when its center is covered (by a sticky header, say). Nil: the center.
+    var at: CGPoint? = nil
+
+    /// Where a click lands on this target.
+    var clickPoint: CGPoint {
+        let at = at ?? CGPoint(x: 0.5, y: 0.5)
+        return CGPoint(x: frame.minX + frame.width * at.x, y: frame.minY + frame.height * at.y)
+    }
 }
 
 /// Picking a window's scrollable areas from candidate frames, kept free of Accessibility calls
@@ -314,6 +328,9 @@ final class Walker {
     }
 
     let query: String
+    /// The page in the window being walked, read by the Page Reader: what it covers is taken from
+    /// the page, so the walk leaves it out (and doesn't go into it at all if it was all read).
+    var page: PageRead?
     /// Collect every visible control instead of matches, for arrow-key movement.
     private let everything: Bool
     private let deadline: Date
@@ -410,8 +427,16 @@ final class Walker {
         nodes = 0
         stopped = false
         walk(window.element, depth: 0, clip: window.frame, scroller: nil, ancestor: nil, in: window, budget: budget, into: &found)
-        found.removeAll { !visible(CGPoint(x: $0.frame.midX, y: $0.frame.midY), cgIndex: window.cgIndex) }
+        found.removeAll { !visible(CGPoint(x: $0.frame.midX, y: $0.frame.midY), cgIndex: window.cgIndex) || fromPage($0.frame) }
         return Match.ordered(found)
+    }
+
+    /// Whether the page reader answers for what is here, instead of Accessibility.
+    private func fromPage(_ frame: CGRect) -> Bool { page?.covers(CGPoint(x: frame.midX, y: frame.midY)) ?? false }
+
+    /// The page's own elements that show: none hidden behind another window.
+    func pageTargets(_ targets: [Target], in window: Window) -> [Target] {
+        targets.filter { visible(CGPoint(x: $0.frame.midX, y: $0.frame.midY), cgIndex: window.cgIndex) }
     }
 
     /// True when the point is on a display and no window in front of this one covers it.
@@ -466,6 +491,7 @@ final class Walker {
         let sized = !frame.isNull && frame.width >= 2 && frame.height >= 2
         // Scrolled away or outside the window: nothing below is visible either.
         if sized && !frame.intersects(clip) { return }
+        if role == "AXWebArea", let page, page.whole, Self.close(frame, page.area) { return }
 
         // Each name with whether it is drawn as text (a title, a value, a placeholder) or only
         // describes an icon (its accessibility label or tooltip). Static text draws its label.
@@ -576,7 +602,8 @@ final class Walker {
         stopped = false
         walk(window.element, depth: 0, clip: window.frame, scroller: nil, ancestor: nil, in: window,
              budget: Date().addingTimeInterval(1.5), into: &found)
-        return found.filter { visible(CGPoint(x: $0.frame.midX, y: $0.frame.midY), cgIndex: window.cgIndex) }
+        return found.filter { visible(CGPoint(x: $0.frame.midX, y: $0.frame.midY), cgIndex: window.cgIndex) && !fromPage($0.frame) }
+            + pageTargets(page?.items ?? [], in: window)
     }
 
     /// The scrollable areas of a window, visible and in reading order (see `Panes`).
@@ -606,6 +633,7 @@ final class Walker {
             nodes += 1
             if nodes >= 12_000 || nodes % 100 == 0 && Date() >= budget { stopped = true }
             guard !stopped, depth < 80 else { return }
+            if node.role == "AXWebArea", let page = self.page, page.whole, Self.close(node.frame, page.area) { return }
             let web = web || node.role == "AXWebArea"
             if node.role == "AXScrollArea" || node.role == "AXWebArea" { found.append((node.element, node.label, node.frame)) }
             var inScroller = inScroller || node.role == "AXScrollArea"
@@ -631,11 +659,11 @@ final class Walker {
         let shown = found.map { $0.frame.intersection(window.frame) }
         return Panes.pick(shown).compactMap { i in
             let frame = shown[i]
-            guard visible(CGPoint(x: frame.midX, y: frame.midY), cgIndex: window.cgIndex) else { return nil }
+            guard visible(CGPoint(x: frame.midX, y: frame.midY), cgIndex: window.cgIndex), !fromPage(frame) else { return nil }
             return Target(element: found[i].element, window: window.element, pid: window.pid, appName: window.appName,
                           label: found[i].label, role: "AXScrollArea", frame: frame, rank: window.rank,
                           quality: 0, kind: .scroll)
-        }
+        } + pageTargets(page?.areas ?? [], in: window)
     }
 
     /// Enabled commands in an app's menu bar whose titles match, searched through submenus.
@@ -738,7 +766,7 @@ final class Walker {
         return AXValueGetValue(value as! AXValue, .cgSize, &size) ? size : nil
     }
 
-    private static func close(_ a: CGRect, _ b: CGRect) -> Bool {
+    static func close(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 4 && abs(a.minY - b.minY) <= 4
             && abs(a.width - b.width) <= 4 && abs(a.height - b.height) <= 4
     }
@@ -822,7 +850,10 @@ final class Search {
                     menusDone = true
                     deliver(walker.menuCommands(pid: front))
                 }
-                deliver(walker.scan(window))
+                walker.page = Pages.read("find", query: query, pid: window.pid, window: window.element,
+                                         appName: window.appName, rank: window.rank)
+                deliver(walker.pageTargets(walker.page?.matches ?? [], in: window) + walker.scan(window))
+                walker.page = nil
             }
             if !menusDone, let front { deliver(walker.menuCommands(pid: front)) }
             // Let a new query or a scroll refresh use the AX queue immediately. Only the
@@ -843,8 +874,18 @@ final class Search {
     /// has left its window. Menu commands and scrollable areas stay put.
     func reframe(_ targets: [Target], done: @escaping ([CGRect?]) -> Void) {
         queue.async {
+            // Elements of a page: asked where they went, one request per browser window.
+            var moved: [Int: CGRect?] = [:]
+            let pages = Dictionary(grouping: targets.filter { $0.pageID != nil && $0.kind != .scroll }) { $0.pid }
+            for (pid, group) in pages {
+                guard let window = group.first?.window,
+                      let page = Pages.read("frames", ids: group.compactMap(\.pageID), pid: pid, window: window,
+                                            appName: group[0].appName, rank: group[0].rank) else { continue }
+                moved.merge(page.frames) { $1 }
+            }
             let frames = targets.map { target -> CGRect? in
                 if target.kind == .menu || target.kind == .scroll { return target.frame }
+                if let id = target.pageID { return moved[id] ?? nil }
                 guard let element = target.element, let frame = Walker.frame(element) else { return nil }
                 if let window = target.window, let bounds = Walker.frame(window),
                    !bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) { return nil }
@@ -921,7 +962,7 @@ final class Search {
     /// The front app's focused window, every visible control in it, and where to start moving
     /// from: its focused control if that is a small, visible one.
     /// `following`: an element whose new frame is reported as `start` instead, after a scroll.
-    func frontControls(following: AXUIElement? = nil,
+    func frontControls(following: Target? = nil,
                        done: @escaping (_ window: AXUIElement?, _ bounds: CGRect, _ start: CGRect?, _ items: [Target]) -> Void) {
         queue.async {
             let walker = Walker(query: "", everything: true)
@@ -931,9 +972,11 @@ final class Search {
                 DispatchQueue.main.async { done(nil, .zero, nil, []) }
                 return
             }
+            walker.page = Self.snapshot(window)
             let items = walker.controls(window)
             if let following {
-                let frame = Walker.frame(following)
+                let frame = following.pageID.map { id in items.first { $0.pageID == id }?.frame }
+                    ?? following.element.flatMap(Walker.frame)
                 DispatchQueue.main.async { done(window.element, window.frame, frame, items) }
                 return
             }
@@ -957,6 +1000,7 @@ final class Search {
                 DispatchQueue.main.async { done(nil, []) }
                 return
             }
+            walker.page = Self.snapshot(window)
             let areas = walker.scrollAreas(window)
             DispatchQueue.main.async { done(window.element, areas) }
         }
@@ -966,8 +1010,17 @@ final class Search {
     func controls(in window: AXUIElement, done: @escaping ([Target]) -> Void) {
         queue.async {
             let walker = Walker(query: "", everything: true)
-            let items = walker.windows().first { CFEqual($0.element, window) }.map { walker.controls($0) } ?? []
+            var items: [Target] = []
+            if let found = walker.windows().first(where: { CFEqual($0.element, window) }) {
+                walker.page = Self.snapshot(found)
+                items = walker.controls(found)
+            }
             DispatchQueue.main.async { done(items) }
         }
+    }
+
+    /// The clickable elements and scrolling boxes of the page in a browser window, if its reader answers.
+    static func snapshot(_ window: Walker.Window) -> PageRead? {
+        Pages.read("snapshot", pid: window.pid, window: window.element, appName: window.appName, rank: window.rank)
     }
 }

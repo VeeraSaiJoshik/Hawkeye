@@ -20,14 +20,20 @@ Press any button on screen from the keyboard.
    also straight from the query bubble, before searching: then they start from the app's focused
    control, else the mouse pointer, else the window's corner. A plain arrow returns to the matches.
 
-   Trackpad and mouse scrolling go to the app as usual while Hawkeye stays open, and so do plain
-   arrows until something is highlighted. The highlights follow their controls once the scroll
-   settles; OCR text, which can't be followed, is dropped.
+   **Scroll with an arrow** while the search bubble is open and nothing is highlighted.
+   The first press goes to the app. If Hawkeye sees one area scroll that way, it highlights
+   that area automatically. Keep holding the arrow to speed up, just as with **⌃⌘S**.
+   If nothing visibly scrolls, the app keeps the arrows. You can still use **⌥← / ⌥→**
+   when Hawkeye can't tell which area moved.
+
+   Trackpad and mouse scrolling go to the app as usual while Hawkeye stays open. The highlights
+   follow their controls once the scroll settles. OCR text can't be followed and is dropped.
 
    **⌥← / ⌥→** select the front window's scrollable areas one by one (Dia's sidebar, the
    chat, an artifact panel; Finder's sidebar and file list). The first press picks the area
    under the pointer, then they cycle left to right. While an area is selected, the **arrow keys** scroll
-   it, and the pointer is moved into it so the trackpad scrolls it too. ⌘⇧ arrows move from it
+   it. Tap for a small step or hold an arrow to scroll faster. The pointer moves into the area
+   so the trackpad scrolls it too. ⌘⇧ arrows move from it
    to the controls inside; Return does nothing on an area.
 
    Only what is actually visible counts: a window fully covered by others is skipped, and so is
@@ -58,6 +64,8 @@ starts a normal search, and a mouse click or a ⌘ shortcut closes Hawkeye.
   - The ring starts on the focused control, else nearest the mouse pointer.
 - **⌃⌘S**: every scrollable area is highlighted. **Arrow keys** choose one, **Return** locks onto
   it, and then the **arrow keys** scroll it (and so does the trackpad: the pointer moves in).
+  Hold an arrow for half a second to start speeding up. Scrolling reaches 3× speed after two
+  seconds. Releasing the key or changing direction resets the speed.
   **Esc** goes back to choosing, and again closes. If only one area scrolls, it's locked straight
   away. ⌃⌘S again closes too.
 
@@ -97,6 +105,30 @@ Activity Monitor) turns it back on. While secure input is on (a password field, 
 manager, Terminal's Secure Keyboard Entry), Hawkeye can't see keys, so macOS's ⌘Tab takes over
 until it's off. If ⌘Tab ever stays dead, run
 `/Applications/Hawkeye.app/Contents/MacOS/Hawkeye --restore-cmd-tab`.
+
+## Web pages: the Page Reader extension
+
+In Dia and Chrome, Hawkeye can read the page itself instead of guessing from the Accessibility
+tree. With the **Hawkeye Page Reader** extension loaded, search, the triple tap and ⌃⌘S take
+the page's own links, buttons, fields and scrolling boxes: things behind a dialog are left out,
+scrolling `<div>`s are found, and elements that only show a pointer cursor count as clickable.
+Without it (or on a page it can't read), Hawkeye works as before.
+
+Load it once (`scripts/build.sh` installs it):
+
+1. Open `chrome://extensions` in Dia or Chrome and turn on **Developer mode**.
+2. Click **Load unpacked**, press **⌘⇧G**, and paste
+   `~/Library/Application Support/Hawkeye/Extension`.
+
+After an update, press the extension's reload button there: the browser keeps its old copy
+otherwise. `Hawkeye --dom ping` checks the connection; `--dom snapshot` and `--dom find <word>`
+show what it reads.
+
+The extension runs nothing in pages on its own. When Hawkeye asks, it reads the active tab once
+and answers with positions, element kinds and short labels (a button's text, an aria-label, a
+field's placeholder), never what is typed into a field. The answer goes to Hawkeye's helper, a
+copy of Hawkeye the browser starts through native messaging, over a socket only your user can
+open; nothing leaves the Mac.
 
 ## Mouse time
 
@@ -203,13 +235,29 @@ swift test                                  # double-tap detector, matching, OCR
   `AXScrollArea`s, web pages and frames (`AXWebArea`), and, inside web pages, boxes laid out
   side by side as columns (Chromium doesn't say which of its boxes scroll), and in Catalyst apps
   groups that offer `AXScroll…ByPage` actions. A box that only
-  wraps another, or is mostly split into areas, gives way to them. The arrow keys post small pixel
-  scroll-wheel steps at the area, marked so the tap lets them through.
+  wraps another, or is mostly split into areas, gives way to them. When search opens,
+  `ScrollProbe.swift` samples scroll bars, the position of content inside native views and
+  Page Reader offsets in the focused window. It checks for movement after a plain arrow
+  reaches the app, skipping text fields and ambiguous results. Once selected, the area
+  receives small pixel scroll-wheel steps marked so the tap lets them through.
 - **Press** (`Press.swift`): menu commands get `AXPress` without opening the menu; controls are
   raised if behind, then pressed (text fields focused, rows clicked). For standalone OCR text,
   Hawkeye brings the app forward and checks the word's pixels again before clicking. If verification
   fails, the query stays available for another Return.
 
+- **Page Reader** (`Extension/`, `PageLink.swift`, `Pages.swift`): the browser starts
+  Hawkeye's binary as its native messaging host (it sees the extension's origin as its first
+  argument and does nothing else). That helper listens on
+  `~/Library/Application Support/Hawkeye/pages/<browser pid>.sock`, so Hawkeye knows which
+  browser owns a window's page. A request runs the reader (`page.js`) in the active tab with
+  `chrome.scripting`: it lists elements by tag, ARIA role, handlers and cursor, keeps those
+  `elementFromPoint` actually reaches, and finds scrolling boxes by overflow. Positions come back
+  in CSS pixels and are placed with the page's `AXWebArea` frame (matched by URL, else shape);
+  its width over the page's width is the zoom. Inside the page, Hawkeye uses these instead of
+  the Accessibility walk, which skips the page altogether when all of it could be read. Frames
+  from other sites stay with Accessibility. Page elements are clicked where they show (their
+  center, or a visible corner when a sticky header or dialog covers it) and followed by id after
+  a scroll. The arrow-key algorithm (`Nav`) is unchanged: it gets cleaner candidates.
 - **Mouse time** (`MouseTime.swift`): a second, listen-only event tap sees pointer movement,
   clicks and scrolls without ever holding them up, and skips events carrying Hawkeye's marker.
   Key presses come from the main tap. Counts are bucketed by whole seconds of uptime.

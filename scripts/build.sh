@@ -67,3 +67,27 @@ else
   echo "Same signature as before: permissions carry over."
 fi
 echo "Installed $installed (signed: $identity)"
+
+# The Hawkeye Page Reader extension, loaded once from this folder with "Load unpacked", and the
+# native messaging manifest that lets it start Hawkeye's helper. Chromium browsers look for the
+# manifest in their own profile folder; only browsers that are installed get one.
+support="$HOME/Library/Application Support"
+extension="$support/Hawkeye/Extension"
+mkdir -p "$extension"
+rsync -a --delete Extension/ "$extension/"
+host="local.hawkeye.page"
+extension_id="janmmocoagebllgpfinbihecnjjpbeke"
+for profile in "$support/Dia/User Data" "$support/Google/Chrome" "$support/Chromium"; do
+  [[ -d "$profile" ]] || continue
+  mkdir -p "$profile/NativeMessagingHosts"
+  cat > "$profile/NativeMessagingHosts/$host.json" <<JSON
+{
+  "name": "$host",
+  "description": "Hawkeye page reader helper",
+  "path": "$installed/Contents/MacOS/Hawkeye",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://$extension_id/"]
+}
+JSON
+done
+echo "Page Reader extension: $extension (load it once with Load unpacked)"
