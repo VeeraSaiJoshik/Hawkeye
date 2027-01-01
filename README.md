@@ -106,6 +106,29 @@ manager, Terminal's Secure Keyboard Entry), Hawkeye can't see keys, so macOS's �
 until it's off. If ⌘Tab ever stays dead, run
 `/Applications/Hawkeye.app/Contents/MacOS/Hawkeye --restore-cmd-tab`.
 
+## App Access
+
+Choose **Hawkeye → App Access → Spotify** in the menu bar. Save any work and choose
+**Relaunch and Check** (or **Open and Check** if the app is closed). Hawkeye asks the
+app to quit normally and waits up to 15 seconds. It never forces the app to quit.
+Relaunching a player can interrupt playback.
+
+Open **App Access** again to see the result. **Check CDP** means Hawkeye found a
+Chromium framework. **CDP connected** means the app answered the Chrome DevTools
+Protocol handshake and the reader reached a visible document. Try triple-tapping ⌘
+to navigate its controls. If the document was still loading, choose **Check page
+again**. If CDP is unavailable, Hawkeye still requests renderer accessibility and
+can search visible text using OCR. Support varies by app and version.
+
+Hawkeye looks at running apps and the top level of both Applications folders. It
+remembers which app versions worked. A connection lasts for that launch. To stop
+using it, quit the app and open it normally. If Hawkeye restarts, use App Access
+again to reconnect. A small helper keeps the private pipe open until the app quits
+so quitting Hawkeye won't close the app. No debugging port is opened.
+
+Chrome opens a separate profile for CDP. For your regular Chrome profile or Dia,
+use the Page Reader extension below.
+
 ## Web pages: the Page Reader extension
 
 In Dia and Chrome, Hawkeye can read the page itself instead of guessing from the Accessibility

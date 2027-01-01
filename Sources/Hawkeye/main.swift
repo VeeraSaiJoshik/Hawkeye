@@ -4,6 +4,7 @@ import Carbon
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let controller = Controller()
+    lazy var appAccess = AppAccess()
     lazy var switcher = Switcher(tap: controller.tap)
     var commandTab: NSMenuItem!
     var switcherDemo: String?
@@ -58,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                       action: #selector(toggleMouseShare), keyEquivalent: "")
         mouseInMenuBar.target = self
         menu.addItem(.separator())
+        let apps = menu.addItem(withTitle: "App Access", action: nil, keyEquivalent: "")
+        apps.submenu = appAccess.menu
         access = menu.addItem(withTitle: "", action: #selector(requestAccess), keyEquivalent: "")
         access.target = self
         screen = menu.addItem(withTitle: "", action: #selector(requestScreen), keyEquivalent: "")
@@ -217,6 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        appAccess.refresh()
         let trusted = AXIsProcessTrusted()
         access.title = trusted
             ? (controller.tap.running ? "Accessibility access granted" : "Starting keyboard watcher…")
