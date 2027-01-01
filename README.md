@@ -63,8 +63,11 @@ starts a normal search, and a mouse click or a ⌘ shortcut closes Hawkeye.
   except after a text field or a pop-up menu, where the keys go to the app.
   - ↑/↓ at the edge of a page or list scroll it and carry on with what comes into view.
   - The highlight starts on the focused control, else nearest the mouse pointer.
+    Its white outline surrounds a glass rim tinted by the selected item. Tiny bubbles
+    drift outward as the highlight lands.
   - Shared edges are trimmed to keep nearby controls distinct. This only changes the drawing.
-    Turn on **Reduce Motion** in macOS Accessibility settings to move the highlight instantly.
+    Turn on **Reduce Motion** in macOS Accessibility settings to move the highlight instantly
+    and disable the bubbles.
 - **⌃⌘S**: every scrollable area is highlighted. **Arrow keys** choose one, **Return** locks onto
   it, and then the **arrow keys** scroll it (and so does the trackpad: the pointer moves in).
   Hold an arrow for half a second to start speeding up. Scrolling reaches 3× speed after two
@@ -338,6 +341,9 @@ swift test                                  # double-tap detector, matching, OCR
 - ⌃⌘S is Show/Hide Sidebar in some apps (Finder, Mail, Notes, OrbStack, cmux). While Hawkeye
   runs it takes the shortcut; the View menu command still works.
 - Sliders and steppers aren't in the clickable elements: clicking their middle would change them.
+- The glass rim uses a local sample of the selected item, up to 96 pixels on its longest side.
+  Hawkeye excludes its own overlay and discards the sample after choosing a hue.
+  Neutral items and unavailable samples get a white rim.
 - Recognition runs locally. The OCR cache holds Vision candidates and pixel fingerprints in
   memory during search. Hawkeye does not write captures or recognized labels to disk or send
   them to a server.

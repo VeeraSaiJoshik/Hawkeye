@@ -322,7 +322,8 @@ struct ScreenOverlay: View {
             }
             if let box = model.highlight, let current = model.current {
                 if box.intersects(screen) {
-                    Highlight(rect: local(box), pressing: model.phase == .pressing)
+                    Highlight(rect: local(box), sample: current.target.exposed ?? current.target.frame,
+                              pressing: model.phase == .pressing)
                         .transition(.opacity)
                 }
                 let anchor = current.windowAnchor ?? CGPoint(x: current.rect.midX, y: current.rect.midY)

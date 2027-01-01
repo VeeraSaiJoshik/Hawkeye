@@ -49,8 +49,8 @@ struct Marks: View, Equatable {
         let strong = contrast == .increased
         Canvas { context, _ in
             // Back each dot with a darker one to keep it visible on light pages.
-            let outer = StrokeStyle(lineWidth: strong ? 3.3 : 2.6, lineCap: .round, dash: [0.01, 6.25])
-            let inner = StrokeStyle(lineWidth: strong ? 2.1 : 1.6, lineCap: .round, dash: [0.01, 6.25])
+            let outer = StrokeStyle(lineWidth: strong ? 3.6 : 3, lineCap: .round, dash: [0.01, 5.75])
+            let inner = StrokeStyle(lineWidth: strong ? 2.5 : 2, lineCap: .round, dash: [0.01, 5.75])
             for outline in outlines {
                 var layer = context
                 if !outline.cutouts.isEmpty {
@@ -60,8 +60,8 @@ struct Marks: View, Equatable {
                 }
                 let box = outline.box
                 let path = Path(roundedRect: box, cornerRadius: min(10, min(box.width, box.height) / 2), style: .continuous)
-                layer.stroke(path, with: .color(.black.opacity(strong ? 0.84 : 0.49)), style: outer)
-                layer.stroke(path, with: .color(.white.opacity(strong ? 1 : 0.78)), style: inner)
+                layer.stroke(path, with: .color(.black.opacity(strong ? 0.9 : 0.62)), style: outer)
+                layer.stroke(path, with: .color(.white.opacity(strong ? 1 : 0.9)), style: inner)
             }
         }
         .accessibilityHidden(true)
@@ -102,16 +102,34 @@ struct FocusHop {
 
 struct Highlight: View {
     let rect: CGRect
+    /// Target bounds in global screen coordinates, before adding the rim.
+    let sample: CGRect
     let pressing: Bool
     @State private var hop: FocusHop?
+    @State private var tint = Color.white
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TimelineView(.animation(paused: hop == nil || reduceMotion)) { _ in
             let frame = reduceMotion ? rect : hop?.frame(at: ProcessInfo.processInfo.systemUptime) ?? rect
-            SelectionGlass(pressing: pressing)
+            SelectionGlass(pressing: pressing, tint: tint)
+                .overlay {
+                    if !reduceMotion && !pressing {
+                        Fizz(tint: tint).id(sample)
+                    }
+                }
                 .frame(width: max(1, frame.width), height: max(1, frame.height))
                 .position(x: frame.midX, y: frame.midY)
+        }
+        .task(id: sample) {
+            // Avoid taking a screenshot for each intermediate key repeat.
+            try? await Task.sleep(for: .milliseconds(55))
+            guard !Task.isCancelled else { return }
+            let hue = await ScreenText.selectionHue(in: sample)
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                tint = hue.map { Color(hue: $0, saturation: 0.72, brightness: 1) } ?? .white
+            }
         }
         .onChange(of: rect) { old, new in
             guard !reduceMotion else { hop = nil; return }
@@ -126,9 +144,64 @@ struct Highlight: View {
     }
 }
 
+/// A brief burst on arrival. Stagger the bubbles, then stop the animation
+/// entirely while the selection rests.
+private struct Fizz: View {
+    let tint: Color
+    @State private var start: TimeInterval?
+
+    var body: some View {
+        ZStack {
+            if let start {
+                TimelineView(.animation(minimumInterval: 1.0 / 40)) { _ in
+                    let elapsed = ProcessInfo.processInfo.systemUptime - start
+                    Canvas { context, size in
+                        let box = CGRect(origin: .zero, size: size).insetBy(dx: 22, dy: 22)
+                        let count = min(40, 9 + Int((box.width + box.height) / 16))
+                        for i in 0..<count {
+                            let seed = Double(i)
+                            let delay = (seed * 0.271).truncatingRemainder(dividingBy: 0.72)
+                            let phase = (elapsed - delay) / 0.58
+                            guard phase > 0, phase < 1 else { continue }
+                            let u = (seed * 0.618 + 0.08).truncatingRemainder(dividingBy: 1)
+                            let rise = phase * (8 + 8 * abs(sin(seed)))
+                            let drift = 2.5 * sin(seed + phase * 4)
+                            let x: CGFloat, y: CGFloat
+                            if i % 4 == 1 {
+                                let left = i % 8 == 1
+                                x = (left ? box.minX : box.maxX) + (left ? -rise : rise)
+                                y = box.midY + (u - 0.5) * box.height * 0.7 - rise * 0.6
+                            } else {
+                                x = box.midX + (u - 0.5) * box.width * 0.9 + drift
+                                y = i % 4 == 3 ? box.maxY + rise * 0.65 : box.minY - rise
+                            }
+                            let r = (1.1 + 0.8 * abs(cos(seed * 3.3))) * (1 - 0.4 * phase)
+                            let dot = Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+                            context.opacity = sin(phase * .pi) * 0.85
+                            context.fill(dot, with: .color(tint.opacity(i % 3 == 0 ? 0.25 : 0.92)))
+                            context.stroke(dot, with: .color(.white), lineWidth: 0.7)
+                        }
+                    }
+                    .padding(-22)
+                }
+            }
+        }
+        .task {
+            do {
+                try await Task.sleep(for: .milliseconds(145))
+                start = ProcessInfo.processInfo.systemUptime
+                try await Task.sleep(for: .milliseconds(1300))
+                start = nil
+            } catch { return }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// A frosted rim, with an open center so the control and its text stay sharp.
 private struct SelectionGlass: View {
     let pressing: Bool
+    let tint: Color
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -145,10 +218,11 @@ private struct SelectionGlass: View {
                 shape.stroke(.black.opacity(0.67), lineWidth: 2.5)
                     .shadow(color: .black.opacity(0.55), radius: 5, y: 2)
                 if opaque {
-                    rim.fill(.black)
+                    rim.fill(tint).brightness(-0.4)
                 } else {
-                    rim.fill(.clear).glassEffect(.regular.tint(.white.opacity(0.20)), in: rim)
-                    rim.fill(glint.opacity(0.65))
+                    rim.fill(.clear).glassEffect(.regular.tint(tint.opacity(0.38)), in: rim)
+                    rim.fill(tint.opacity(tint == .white ? 0.14 : 0.46))
+                    rim.fill(glint.opacity(0.58))
                     if short < 160 {
                         shape.fill(LinearGradient(colors: [.white.opacity(0.19), .white.opacity(0.05),
                                                           .black.opacity(0.05), .white.opacity(0.11)],
@@ -157,7 +231,7 @@ private struct SelectionGlass: View {
                     }
                 }
                 shape.strokeBorder(.white, lineWidth: contrast == .increased ? 2.5 : 1.6)
-                    .shadow(color: .white.opacity(pressing ? 0.9 : 0.48), radius: 5)
+                    .shadow(color: tint.opacity(pressing ? 0.95 : 0.7), radius: 6)
                 shape.inset(by: width).strokeBorder(.white.opacity(0.75), lineWidth: 0.9)
             }
         }

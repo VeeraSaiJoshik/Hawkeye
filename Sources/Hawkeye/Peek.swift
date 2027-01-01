@@ -94,9 +94,9 @@ private struct PeekOverlay: View {
             Color.clear
             Marks(rects: model.windows.filter { $0.id != model.active }.map { local($0.rect) },
                   active: active.map { local($0.rect).insetBy(dx: 3, dy: 3) })
-            if let active {
+            if let active, active.rect.intersects(screen) {
                 let rect = local(active.rect).insetBy(dx: 3, dy: 3)
-                Highlight(rect: rect, pressing: false)
+                Highlight(rect: rect, sample: active.target.exposed ?? active.target.frame, pressing: false)
             }
             ForEach(model.windows) { shown in
                 if let anchor = shown.windowAnchor, screen.contains(anchor) {

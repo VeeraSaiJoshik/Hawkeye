@@ -155,6 +155,21 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct NavTests {
+    @Test func glassTakesItsHueFromArtworkInsideANeutralRow() throws {
+        let context = try #require(CGContext(data: nil, width: 96, height: 16, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(gray: 0.5, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 96, height: 16))
+        let plain = try #require(context.makeImage())
+        #expect(ScreenText.dominantHue(in: plain) == nil)
+        context.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 3, y: 3, width: 10, height: 10))
+        let green = try #require(context.makeImage())
+        let hue = try #require(ScreenText.dominantHue(in: green))
+        #expect(abs(hue - 1.0 / 3) < 0.04)
+    }
+
     @Test func reversingMidHopStartsAtTheVisibleFrameAndSettlesExactly() {
         let row = CGRect(x: 20, y: 100, width: 360, height: 52)
         let button = CGRect(x: 400, y: 106, width: 40, height: 40)
