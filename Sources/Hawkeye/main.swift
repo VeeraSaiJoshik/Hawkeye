@@ -36,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.toolTip = "Hawkeye: double tap ⌘ for this window, hold ⌘ for the whole screen"
         statusItem.button?.target = self
         statusItem.button?.action = #selector(toggleMenu)
+        controller.tap.onMenu = { [weak self] in
+            DispatchQueue.main.async { self?.toggleMenu() }
+        }
         controller.onWillOpen = { [weak self] in
             if let panel = self?.menuPanel, panel.isVisible { panel.orderOut(nil) }
         }
@@ -163,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let title = showsMouseShare && today.active > 0 ? " \(today.share)" : ""
         if statusItem.button?.title != title { statusItem.button?.title = title }
         statusItem.button?.imagePosition = .imageLeading
-        statusItem.button?.toolTip = "Hawkeye: double tap ⌘ for this window, hold ⌘ for the whole screen\n"
+        statusItem.button?.toolTip = "Hawkeye menu (⌃⌘,)\nDouble tap ⌘ for this window, hold ⌘ for the whole screen\n"
             + "Mouse today: \(InputTally.duration(today.mouse)), \(today.share) of the time you used the keyboard or mouse"
     }
 

@@ -391,6 +391,22 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(commands == [.cancel, .move(.right)])
     }
 
+    @Test func menuShortcutTogglesOnceAndLeavesCommandCommaToTheApp() throws {
+        let tap = KeyTap()
+        var toggles = 0
+        tap.onMenu = { toggles += 1 }
+        let comma = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 43, keyDown: true))
+        comma.flags = [.maskCommand]
+        #expect(tap.receive(.keyDown, comma) != nil)
+        #expect(tap.receive(.keyUp, comma) != nil)
+        comma.flags = [.maskCommand, .maskControl]
+        #expect(tap.receive(.keyDown, comma) == nil)
+        comma.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        #expect(tap.receive(.keyDown, comma) == nil)
+        #expect(tap.receive(.keyUp, comma) == nil)
+        #expect(toggles == 1)
+    }
+
     @Test func holdingControlCommandPeeksUntilReleasedOrUsedForAnotherShortcut() throws {
         let tap = KeyTap()
         var peeks: [KeyTap.Peek] = []

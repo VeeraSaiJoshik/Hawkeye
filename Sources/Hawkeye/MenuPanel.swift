@@ -345,6 +345,7 @@ private struct AppRow: View {
 
 private struct ShortcutsView: View {
     private let keys = [
+        ("Toggle Hawkeye menu", "⌃ ⌘ ,"),
         ("Search this window", "Double-tap ⌘"),
         ("Search the whole screen", "Hold ⌘"),
         ("Navigate controls", "Triple-tap ⌘"),

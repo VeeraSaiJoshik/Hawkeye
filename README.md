@@ -108,8 +108,9 @@ until it's off. If ⌘Tab ever stays dead, run
 
 ## Hawkeye menu
 
-Click the scope icon or open Hawkeye again from Spotlight to bring up the floating
-Liquid Glass panel. Use the sidebar or **⌘1–4** for **App Access**, **Shortcuts**,
+Use **⌃⌘,** (Control–Command–Comma) to toggle the dark Liquid Glass panel once
+Accessibility is enabled. You can also click the scope icon or open Hawkeye again
+from Spotlight. Use the sidebar or **⌘1–4** for **App Access**, **Shortcuts**,
 **Mouse Time** and **Settings**. **Search Screen** starts a whole-screen search.
 Press **⌘F** to find an app, **↑** or **↓** to select it and **Return** to start
 its action. **Esc** clears the search first, then closes the panel.
