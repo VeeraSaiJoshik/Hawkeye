@@ -400,6 +400,8 @@ func dom() -> Never {
 // Started by a browser as the page reader's helper: nothing else of Hawkeye runs (no ⌘Tab
 // watcher, no menu bar item). The first argument is the extension's origin.
 if CommandLine.arguments.dropFirst().first?.hasPrefix("chrome-extension://") == true { PageLink.serve() }
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--hold-app-pipe",
+   let pid = pid_t(CommandLine.arguments[2]), pid > 0 { AppPipe.hold(until: pid) }
 
 let arguments = CommandLine.arguments
 if let i = arguments.firstIndex(of: "--watch-cmd-tab"), i + 1 < arguments.count, let pid = pid_t(arguments[i + 1]) {

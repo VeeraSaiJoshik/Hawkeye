@@ -54,7 +54,13 @@ codesign --verify --strict "$app"
 new="$(requirement "$app")"
 old=""
 if [[ -e "$installed" ]]; then old="$(requirement "$installed")"; fi
-pkill -x Hawkeye && sleep 0.5 || true
+# A connected desktop app can quit when its private pipe closes. Leave its
+# pipe holder running until that app exits, including during Hawkeye updates.
+for pid in $(pgrep -x Hawkeye || true); do
+  if [[ "$(ps -p "$pid" -o args= || true)" == "$installed/Contents/MacOS/Hawkeye" ]]; then
+    kill "$pid" && sleep 0.5 || true
+  fi
+done
 if [[ -e "$installed" ]]; then mv "$installed" "$work/previous.app"; fi
 mv "$app" "$installed"
 if [[ "$new" != "$old" ]]; then
