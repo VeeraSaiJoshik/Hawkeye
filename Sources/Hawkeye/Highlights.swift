@@ -157,15 +157,15 @@ private struct Fizz: View {
                     let elapsed = ProcessInfo.processInfo.systemUptime - start
                     Canvas { context, size in
                         let box = CGRect(origin: .zero, size: size).insetBy(dx: 22, dy: 22)
-                        let count = min(40, 9 + Int((box.width + box.height) / 16))
+                        let count = min(12, 4 + Int((box.width + box.height) / 76))
                         for i in 0..<count {
                             let seed = Double(i)
-                            let delay = (seed * 0.271).truncatingRemainder(dividingBy: 0.72)
-                            let phase = (elapsed - delay) / 0.58
+                            let delay = (seed * 0.13).truncatingRemainder(dividingBy: 0.32)
+                            let phase = (elapsed - delay) / 0.44
                             guard phase > 0, phase < 1 else { continue }
                             let u = (seed * 0.618 + 0.08).truncatingRemainder(dividingBy: 1)
-                            let rise = phase * (8 + 8 * abs(sin(seed)))
-                            let drift = 2.5 * sin(seed + phase * 4)
+                            let rise = phase * (5 + 4 * abs(sin(seed)))
+                            let drift = 1.2 * sin(seed + phase * 4)
                             let x: CGFloat, y: CGFloat
                             if i % 4 == 1 {
                                 let left = i % 8 == 1
@@ -175,11 +175,11 @@ private struct Fizz: View {
                                 x = box.midX + (u - 0.5) * box.width * 0.9 + drift
                                 y = i % 4 == 3 ? box.maxY + rise * 0.65 : box.minY - rise
                             }
-                            let r = (1.1 + 0.8 * abs(cos(seed * 3.3))) * (1 - 0.4 * phase)
+                            let r = (0.7 + 0.45 * abs(cos(seed * 3.3))) * (1 - 0.4 * phase)
                             let dot = Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
-                            context.opacity = sin(phase * .pi) * 0.85
+                            context.opacity = sin(phase * .pi) * 0.36
                             context.fill(dot, with: .color(tint.opacity(i % 3 == 0 ? 0.25 : 0.92)))
-                            context.stroke(dot, with: .color(.white), lineWidth: 0.7)
+                            context.stroke(dot, with: .color(.white), lineWidth: 0.45)
                         }
                     }
                     .padding(-22)
@@ -190,7 +190,7 @@ private struct Fizz: View {
             do {
                 try await Task.sleep(for: .milliseconds(145))
                 start = ProcessInfo.processInfo.systemUptime
-                try await Task.sleep(for: .milliseconds(1300))
+                try await Task.sleep(for: .milliseconds(760))
                 start = nil
             } catch { return }
         }
