@@ -155,6 +155,19 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct NavTests {
+    @Test func reversingMidHopStartsAtTheVisibleFrameAndSettlesExactly() {
+        let row = CGRect(x: 20, y: 100, width: 360, height: 52)
+        let button = CGRect(x: 400, y: 106, width: 40, height: 40)
+        let hop = FocusHop(from: row, to: button, start: 1)
+        let now = hop.start + 0.4 * hop.duration
+        let visible = hop.frame(at: now)
+        #expect(visible.midY < row.midY && visible.midX > row.midX && visible.midX < button.midX)
+        let reverse = FocusHop(from: visible, to: row, start: now)
+        #expect(reverse.frame(at: now) == visible)
+        #expect(reverse.frame(at: now + 0.3) == row)
+        #expect(hop.frame(at: 2) == button)
+    }
+
     @Test func touchingRowsAndNestedButtonsKeepSeparateOutlines() throws {
         let row = CGRect(x: 10, y: 10, width: 200, height: 36)
         let next = row.offsetBy(dx: 0, dy: row.height)

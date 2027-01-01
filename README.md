@@ -11,8 +11,9 @@ Press any button on screen from the keyboard.
      straight away (or widens, if it's already open).
    - With no focused window (the desktop, say), the double tap searches the whole screen.
 2. **Type a word** and press **Return**, e.g. `save`.
-3. The bar stays under the notch, and a separate glass box pops up right on the best match:
-   what Return will press. The **arrow keys** move between the matches: to the nearest one that
+3. A glass highlight surrounds the match **Return** will press. Its name and position in the
+   results appear near the top of the display, moving to the bottom if the control is in the way.
+   The **arrow keys** move between the matches: to the nearest one that
    way, and past the edge on to the menu bar commands. Every match can be reached. (Tab does
    nothing here.)
    **⌘⇧ + arrow keys** move the ring to the nearest clickable control in that direction (any
@@ -57,11 +58,13 @@ Press any button on screen from the keyboard.
 Two modes need no search. Both cover the window you're working in, and in both, typing a letter
 starts a normal search, and a mouse click or a ⌘ shortcut closes Hawkeye.
 
-- **Triple tap ⌘**: every clickable element gets a thin outline. **Arrow keys** move the ring,
+- **Triple tap ⌘** shows clickable controls with dotted outlines. **Arrow keys** move the glass highlight,
   **Return** clicks, **Esc** closes. It stays open after a click and looks again at what changed,
   except after a text field or a pop-up menu, where the keys go to the app.
   - ↑/↓ at the edge of a page or list scroll it and carry on with what comes into view.
-  - The ring starts on the focused control, else nearest the mouse pointer.
+  - The highlight starts on the focused control, else nearest the mouse pointer.
+  - Shared edges are trimmed to keep nearby controls distinct. This only changes the drawing.
+    Turn on **Reduce Motion** in macOS Accessibility settings to move the highlight instantly.
 - **⌃⌘S**: every scrollable area is highlighted. **Arrow keys** choose one, **Return** locks onto
   it, and then the **arrow keys** scroll it (and so does the trackpad: the pointer moves in).
   Hold an arrow for half a second to start speeding up. Scrolling reaches 3× speed after two
