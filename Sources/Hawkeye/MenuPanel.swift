@@ -12,6 +12,7 @@ final class MenuPanel: NSPanel {
         super.init(contentRect: NSRect(origin: .zero, size: Self.size),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         title = "Hawkeye"
+        appearance = NSAppearance(named: .darkAqua)
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
@@ -134,7 +135,6 @@ private struct HawkeyeMenu: View {
     let dismiss: () -> Void
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
     @State private var hovered: MenuSection?
 
     var body: some View {
@@ -162,13 +162,18 @@ private struct HawkeyeMenu: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .background(scheme == .dark ? Color.black.opacity(0.13) : Color.white.opacity(0.20))
+            .background(.black.opacity(0.14))
         }
         .background {
             if opaque { shape.fill(Color(nsColor: .windowBackgroundColor)) }
-            else { shape.fill(.clear).glassEffect(.regular, in: shape) }
+            else {
+                // The glass alone amplifies saturated wallpaper colors even with a black tint.
+                shape.fill(Color(white: 0.10).opacity(0.74))
+                    .glassEffect(.regular.tint(.black.opacity(0.45)), in: shape)
+            }
         }
         .clipShape(shape)
+        .overlay(shape.strokeBorder(.white.opacity(0.13), lineWidth: 1))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: navigation.section)
     }
 
@@ -187,8 +192,8 @@ private struct HawkeyeMenu: View {
                         Spacer()
                     }
                     .padding(.horizontal, 12).frame(height: 40)
-                    .foregroundStyle(item == navigation.section ? Color.white : Color.primary)
-                    .background(item == navigation.section ? Color.accentColor : Color.primary.opacity(hovered == item ? 0.07 : 0), in: Capsule())
+                    .foregroundStyle(.white.opacity(item == navigation.section ? 1 : 0.82))
+                    .background(.white.opacity(item == navigation.section ? 0.15 : hovered == item ? 0.07 : 0), in: Capsule())
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -221,7 +226,7 @@ private struct AppAccessView: View {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search apps", text: $navigation.query)
-                        .textFieldStyle(.plain).focused($searching).font(.system(size: 14))
+                        .textFieldStyle(.plain).focused($searching).font(.system(size: 14)).tint(.white)
                     if !navigation.query.isEmpty {
                         Button { navigation.query = ""; searching = true } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
@@ -230,7 +235,7 @@ private struct AppAccessView: View {
                 }
                 .padding(.horizontal, 13).frame(height: 36)
                 .background(.primary.opacity(0.07), in: Capsule())
-                .overlay(Capsule().strokeBorder(searching ? Color.accentColor.opacity(0.75) : .clear, lineWidth: 1.5))
+                .overlay(Capsule().strokeBorder(.white.opacity(searching ? 0.38 : 0.10), lineWidth: 1))
                 .onTapGesture { searching = true }
                 Button { access.refresh() } label: {
                     Image(systemName: "arrow.clockwise").frame(width: 22, height: 24)
@@ -322,12 +327,12 @@ private struct AppRow: View {
                 else {
                     Text(action).font(.system(size: 12, weight: .medium)).padding(.horizontal, 14)
                         .frame(minWidth: 94, minHeight: 28)
-                        .foregroundStyle(selected ? Color.white : Color.primary)
-                        .background(selected ? Color.accentColor : Color.primary.opacity(0.08), in: Capsule())
+                        .foregroundStyle(selected ? Color.black : Color.primary)
+                        .background(.white.opacity(selected ? 0.90 : 0.10), in: Capsule())
                 }
             }
             .padding(.horizontal, 12).frame(height: 60)
-            .background(selected ? Color.accentColor.opacity(0.15) : Color.primary.opacity(hovered ? 0.06 : 0),
+            .background(.white.opacity(selected ? 0.11 : hovered ? 0.06 : 0),
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -388,7 +393,7 @@ private struct MouseTimeView: View {
                 }
                 Divider()
                 Toggle("Show today’s mouse share in the menu bar", isOn: $showShare)
-                    .toggleStyle(.switch)
+                    .toggleStyle(.switch).tint(.white)
                     .onChange(of: showShare) { _, value in
                         if value != owner.showsMouseShare { owner.toggleMouseShare() }
                     }
@@ -406,6 +411,7 @@ private struct MouseTimeView: View {
                 Text(input.share).font(.system(size: 21, weight: .semibold, design: .rounded))
             }
             ProgressView(value: Double(input.mouse), total: Double(max(1, input.active)))
+                .tint(.white)
             Text(input.active == 0 ? "No activity yet" : "\(InputTally.duration(input.mouse)) of \(InputTally.duration(input.active)) active")
                 .foregroundStyle(.secondary)
         }
@@ -430,7 +436,7 @@ private struct SettingsView: View {
                 }
                 Divider()
                 Toggle("Replace ⌘Tab with Hawkeye’s app switcher", isOn: $replace)
-                    .toggleStyle(.switch)
+                    .toggleStyle(.switch).tint(.white)
                     .onChange(of: replace) { _, value in
                         if value != owner.wantsCommandTab { owner.toggleCommandTab() }
                     }
