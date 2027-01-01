@@ -46,6 +46,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/Hawkeye.iconset"
 cp "$bin/Hawkeye" "$app/Contents/MacOS/"
 plutil -lint Resources/Info.plist
 cp Resources/Info.plist "$app/Contents/"
+# The desktop reader runs the same fixed script as the browser extension.
+cp Extension/page.js "$app/Contents/Resources/page.js"
 swift scripts/icon.swift "$work/Hawkeye.iconset"
 iconutil -c icns "$work/Hawkeye.iconset" -o "$app/Contents/Resources/Hawkeye.icns"
 codesign --force --sign "$identity" --timestamp=none "$app"

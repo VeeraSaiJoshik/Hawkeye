@@ -44,6 +44,20 @@ struct PageGeometry: Equatable {
         return shaped.count == 1 ? shaped[0] : nil
     }
 
+    /// Some desktop hosts expose only the title bar to AX. Use the content
+    /// below it only if Chromium and macOS agree on the enclosing window.
+    static func desktop(viewport: CGSize, outer: [String: Any]?, window: CGRect?) -> PageGeometry? {
+        guard let window, let outer, let x = number(outer["x"]), let y = number(outer["y"]),
+              let w = number(outer["w"]), let h = number(outer["h"]),
+              Walker.close(CGRect(x: x, y: y, width: w, height: h), window),
+              viewport.width > 0, viewport.height > 0 else { return nil }
+        let scale = window.width / viewport.width
+        let height = viewport.height * scale
+        guard (0.2...6).contains(scale), (-2...90).contains(window.height - height) else { return nil }
+        return PageGeometry(area: CGRect(x: window.minX, y: window.maxY - height,
+                                         width: window.width, height: height), scale: scale)
+    }
+
     func screen(_ value: Any?) -> CGRect? {
         guard let r = value as? [String: Any], let x = Self.number(r["x"]), let y = Self.number(r["y"]),
               let w = Self.number(r["w"]), let h = Self.number(r["h"]) else { return nil }
@@ -66,7 +80,10 @@ enum Pages {
     /// the reader answers for the active tab of the last focused window.
     static func read(_ op: String, query: String? = nil, ids: [Int] = [], pid: pid_t, window: AXUIElement,
                      appName: String, rank: Int) -> PageRead? {
-        guard PageLink.available(for: pid), Walker.attribute(window, "AXMain") as? Bool == true else { return nil }
+        let desktop = DesktopReader.reader(for: pid)
+        guard desktop != nil || PageLink.available(for: pid),
+              Walker.attribute(window, "AXMain") as? Bool == true else { return nil }
+        if desktop != nil, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { return nil }
         var body: [String: Any] = ["op": op]
         if let query { body["query"] = query }
         if !ids.isEmpty { body["ids"] = ids }
@@ -74,7 +91,11 @@ enum Pages {
         let answered = DispatchSemaphore(value: 0)
         let box = Box()
         DispatchQueue.global(qos: .userInitiated).async {
-            box.reply = PageLink.request(pid, body, timeout: timeout)
+            if let desktop {
+                box.reply = desktop.request(body, timeout: timeout)
+            } else {
+                box.reply = PageLink.request(pid, body, timeout: timeout)
+            }
             answered.signal()
         }
         // Usually the page is what is in the middle of the window: one hit test. Else, look for it.
@@ -84,7 +105,9 @@ enum Pages {
               let width = PageGeometry.number(viewport["w"]), let height = PageGeometry.number(viewport["h"]) else { return nil }
         let size = CGSize(width: width, height: height), url = reply["url"] as? String ?? ""
         guard let geometry = likely.flatMap({ PageGeometry.match(viewport: size, url: url, among: [$0]) })
-                ?? PageGeometry.match(viewport: size, url: url, among: Self.webAreas(window)) else { return nil }
+                ?? PageGeometry.match(viewport: size, url: url, among: Self.webAreas(window))
+                ?? desktop.flatMap({ _ in PageGeometry.desktop(viewport: size, outer: reply["outer"] as? [String: Any],
+                                                               window: Walker.frame(window)) }) else { return nil }
         return build(reply, geometry, query: query, pid: pid, window: window, appName: appName, rank: rank)
     }
 

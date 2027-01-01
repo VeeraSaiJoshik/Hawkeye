@@ -458,6 +458,16 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct PageReaderTests {
+    @Test func desktopReaderRequiresMatchingWindowAndContentSize() {
+        let outer = ["x": 200, "y": 80, "w": 1200, "h": 830]
+        let window = CGRect(x: 200, y: 80, width: 1200, height: 830)
+        let content = CGSize(width: 1200, height: 800)
+        let page = PageGeometry.desktop(viewport: content, outer: outer, window: window)
+        #expect(page?.area == CGRect(x: 200, y: 110, width: 1200, height: 800))
+        #expect(PageGeometry.desktop(viewport: content, outer: outer, window: window.offsetBy(dx: 50, dy: 0)) == nil)
+        #expect(PageGeometry.desktop(viewport: CGSize(width: 400, height: 100), outer: outer, window: window) == nil)
+    }
+
     // A page in a viewport 1000×600 CSS px, zoomed to 125%: 1250×750 points on screen.
     let zoomed = CGRect(x: 300, y: 120, width: 1250, height: 750)
 
