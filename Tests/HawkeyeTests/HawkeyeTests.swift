@@ -155,6 +155,24 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct NavTests {
+    @Test func touchingRowsAndNestedButtonsKeepSeparateOutlines() throws {
+        let row = CGRect(x: 10, y: 10, width: 200, height: 36)
+        let next = row.offsetBy(dx: 0, dy: row.height)
+        let rows = TargetOutline.layout([row, row, next], active: nil)
+        #expect(rows.count == 2)
+        let gap = try #require(rows.last?.box.minY) - rows[0].box.maxY
+        #expect(gap >= 4)
+
+        let button = CGRect(x: 182, y: 15, width: 28, height: 26)
+        let nested = TargetOutline.layout([row, button], active: nil)
+        let large = try #require(nested.last)
+        #expect(large.cutouts.contains { $0.contains(CGPoint(x: large.box.maxX, y: button.midY)) })
+        let glass = button.insetBy(dx: -6, dy: -5)
+        let inactive = TargetOutline.layout([row, button], active: glass)
+        #expect(inactive.count == 1)
+        #expect(inactive[0].cutouts.contains { $0.contains(glass) })
+    }
+
     @Test func aNarrowWindowEdgeIsSelectableUntilFullyCovered() {
         let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let left = CGRect(x: 0, y: 0, width: 500, height: 800)

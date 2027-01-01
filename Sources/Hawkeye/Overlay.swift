@@ -321,17 +321,12 @@ struct ScreenOverlay: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            if model.phase == .targeting && model.mode == .windows {
-                // Overlapping windows should not accumulate opaque fills.
-                Marks(rects: model.targets.map { local($0.rect).insetBy(dx: 5, dy: 5) })
-            } else if model.phase == .targeting && model.mode == .click {
-                // There can be hundreds: drawn in one go, and fainter than matches.
-                Marks(rects: model.targets.map { local($0.rect) })
-                    .transition(.opacity)
-            } else if model.phase == .targeting && !model.locked {
-                ForEach(model.targets) { shown in
-                    if shown.id != model.current?.id { Outline(shown: shown, rect: local(shown.rect)) }
-                }
+            if model.phase == .targeting && !model.locked {
+                Marks(rects: model.targets.compactMap { shown in
+                    guard shown.id != model.current?.id, shown.rect.intersects(screen) else { return nil }
+                    return local(shown.rect)
+                }, active: model.highlight.map(local))
+                .equatable()
                 .transition(.opacity)
             }
             if let box = model.highlight, let current = model.current {
@@ -453,38 +448,6 @@ private struct Prompt: View {
         .onAppear {
             withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) { blink = true }
         }
-    }
-}
-
-/// Thin outlines around every clickable element.
-struct Marks: View, Equatable {
-    let rects: [CGRect]
-
-    var body: some View {
-        Canvas { context, _ in
-            for rect in rects {
-                let box = rect.insetBy(dx: -2, dy: -2)
-                let path = Path(roundedRect: box, cornerRadius: min(7, box.height / 2), style: .continuous)
-                context.stroke(path, with: .color(.black.opacity(0.35)), lineWidth: 2.5) // for light pages
-                context.stroke(path, with: .color(.cyan.opacity(0.75)), lineWidth: 1)
-            }
-        }
-    }
-}
-
-private struct Outline: View {
-    let shown: Shown
-    let rect: CGRect
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: min(9, rect.height / 2 + 3), style: .continuous)
-        shape.fill(Color.cyan.opacity(0.08))
-            .overlay(
-                shape.strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5)
-            )
-            .shadow(color: .black.opacity(0.45), radius: 3)
-            .frame(width: rect.width + 8, height: rect.height + 6)
-            .position(x: rect.midX, y: rect.midY)
     }
 }
 
