@@ -97,7 +97,7 @@ With **Replace ⌘Tab** enabled, Hawkeye also replaces macOS's app switcher.
   window, **Esc** keeps the front one. A click, or typing anything else, closes the grid and goes
   to the app as usual. An app whose only window is minimized gets it back.
 - Once the app grid is open, **⇧Tab** still steps backward. Turning off **Replace ⌘Tab** in
-  the menu bar gives both shortcuts back to macOS.
+  Hawkeye’s **Settings** gives both shortcuts back to macOS.
 
 macOS's own ⌘Tab is turned off only while Hawkeye's runs (it needs Accessibility). It comes back
 whenever Hawkeye stops, even by Force Quit: a small watcher process (a second `Hawkeye` in
@@ -106,18 +106,26 @@ manager, Terminal's Secure Keyboard Entry), Hawkeye can't see keys, so macOS's �
 until it's off. If ⌘Tab ever stays dead, run
 `/Applications/Hawkeye.app/Contents/MacOS/Hawkeye --restore-cmd-tab`.
 
-## App Access
+## Hawkeye menu
 
-Choose **Hawkeye → App Access → Spotify** in the menu bar. Save any work and choose
+Click the scope icon or open Hawkeye again from Spotlight to bring up the floating
+Liquid Glass panel. Use the sidebar or **⌘1–4** for **App Access**, **Shortcuts**,
+**Mouse Time** and **Settings**. **Search Screen** starts a whole-screen search.
+Press **⌘F** to find an app, **↑** or **↓** to select it and **Return** to start
+its action. **Esc** clears the search first, then closes the panel.
+
+### App Access
+
+In **App Access**, search for **Spotify** and select its row. Save any work and choose
 **Relaunch and Check** (or **Open and Check** if the app is closed). Hawkeye asks the
 app to quit normally and waits up to 15 seconds. It never forces the app to quit.
 Relaunching a player can interrupt playback.
 
-Open **App Access** again to see the result. **Check CDP** means Hawkeye found a
+Open **App Access** again to see the result. **CDP unverified** means Hawkeye found a
 Chromium framework. **CDP connected** means the app answered the Chrome DevTools
 Protocol handshake and the reader reached a visible document. Try triple-tapping ⌘
-to navigate its controls. If the document was still loading, choose **Check page
-again**. If CDP is unavailable, Hawkeye still requests renderer accessibility and
+to navigate its controls. If the document was still loading, choose **Retry**.
+If CDP is unavailable, Hawkeye still requests renderer accessibility and
 can search visible text using OCR. Support varies by app and version.
 
 Hawkeye looks at running apps and the top level of both Applications folders. It
@@ -157,7 +165,7 @@ open; nothing leaves the Mac.
 
 While Hawkeye runs, it counts the seconds you use the mouse or trackpad (moving, clicking,
 scrolling) against the seconds you use the keyboard or mouse at all. Today's share sits beside
-the menu bar icon (**Show Today's Mouse Share in the Menu Bar** turns it off), and the menu
+the menu bar icon (turn this off in **Mouse Time**), and the **Mouse Time** section
 shows today, the last 7 days and the total. A second counts once however many events fall in
 it, and time away from the computer doesn't count. Clicks and scrolls Hawkeye makes for you
 don't count as mouse use. Only the per-day counts are kept, in Hawkeye's preferences, saved
@@ -171,15 +179,15 @@ open /Applications/Hawkeye.app
 ```
 
 Hawkeye needs two permissions in System Settings → Privacy & Security. It doesn't ask at launch:
-it asks every time it is activated (double tap or hold of ⌘, triple tap, ⌃⌘S, ⌘⇧Tab, or Open
-Hawkeye in the menu) while either is missing, and opens only once both are on. It shows "Turn on
+it asks every time it is activated (double tap or hold of ⌘, triple tap, ⌃⌘S, ⌘⇧Tab, or
+**Search Screen**) while either is missing, and opens only once both are on. It shows "Turn on
 Hawkeye in Accessibility", raises the macOS prompt and opens the pane. Once Accessibility is on, it
 goes straight on to Screen Recording. Until Accessibility is granted, Hawkeye can't use an event
 tap, so it reads the ⌘ key state about 60 times a second instead, which needs no permission.
 - **Accessibility**, to see the keyboard and press controls. Hawkeye starts as soon as it's on.
 - **Screen & System Audio Recording**, for the OCR pass. macOS only applies this grant to a
-  fresh launch, so choose **Quit & Reopen** when macOS offers it, or **Relaunch Hawkeye** in the
-  menu bar icon. Until then Hawkeye keeps showing "Turn on Screen Recording, then relaunch".
+  fresh launch, so choose **Quit & Reopen** when macOS offers it, or **Relaunch Hawkeye** in
+  Hawkeye’s **Settings**. Until then Hawkeye keeps showing "Turn on Screen Recording, then relaunch".
 
 Both are granted once and survive restarts and rebuilds. macOS ties a grant to the app's
 signature, so `build.sh` signs with an Apple Development certificate (free, from Xcode → Settings
@@ -193,8 +201,6 @@ On Macs with Apple Intelligence, Siri's keyboard shortcut defaults to **Press Ei
 Key Twice**, which opens Siri together with Hawkeye. In System Settings → Apple Intelligence &
 Siri → Keyboard shortcut, pick **Press 🌐 S** or a custom shortcut. macOS 26 offers no "Off",
 and the left- and right-⌘ options still overlap with Hawkeye, which accepts either ⌘ key.
-
-The menu bar scope icon also has **Open Hawkeye**.
 
 Developer tools:
 

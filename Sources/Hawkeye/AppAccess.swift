@@ -1,7 +1,8 @@
 import AppKit
+import Observation
 
 /// Bundled frameworks identify candidates. Only a successful page read verifies CDP.
-struct AccessApp {
+struct AccessApp: Identifiable {
     enum Engine: String { case electron = "Electron", cef = "CEF", chrome = "Chromium", dia = "Dia" }
     let url: URL
     let id: String
@@ -53,25 +54,21 @@ struct AccessApp {
     }
 }
 
-final class AppAccess: NSObject, NSMenuDelegate {
-    let menu = NSMenu(title: "App Access")
-    private var apps: [AccessApp] = []
-    private var updating = false
-    private var busy: [String: String] = [:]
-    private enum Status: String {
-        case starting = "Opening…"
-        case ready = "CDP connected"
-        case noPage = "CDP detected · Check page again…"
-        case unavailable = "CDP unavailable · Accessibility"
+@Observable
+final class AppAccess {
+    private(set) var apps: [AccessApp] = []
+    private(set) var updating = false
+    private(set) var busy: [String: String] = [:]
+    enum Status {
+        case starting, ready, noPage, unavailable
     }
+
     private var active: [String: (reader: DesktopReader, status: Status)] = [:]
 
-    override init() {
-        super.init()
-        menu.delegate = self
-        menu.autoenablesItems = false
-        refresh()
-        menuNeedsUpdate(menu)
+    func status(_ app: AccessApp) -> Status? { active[app.id]?.status }
+
+    func verified(_ app: AccessApp) -> Bool {
+        !app.version.isEmpty && UserDefaults.standard.string(forKey: app.verificationKey) == app.version
     }
 
     func refresh() {
@@ -86,38 +83,6 @@ final class AppAccess: NSObject, NSMenuDelegate {
         }
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        func note(_ text: String) {
-            menu.addItem(withTitle: text, action: nil, keyEquivalent: "").isEnabled = false
-        }
-        note("Choose an app to open or relaunch with Hawkeye")
-        if apps.isEmpty { note(updating ? "Looking for apps…" : "No compatible apps found") }
-        for live in [true, false] {
-            let group = apps.filter { (active[$0.id] != nil) == live }
-            guard !group.isEmpty else { continue }
-            menu.addItem(.separator())
-            note(live ? "Opened with Hawkeye" : "Installed apps")
-            for app in group {
-                let connected = active[app.id]
-                let verified = !app.version.isEmpty && UserDefaults.standard.string(forKey: app.verificationKey) == app.version
-                let status: String
-                if let progress = busy[app.id] { status = progress }
-                else if let connected { status = connected.status.rawValue }
-                else if app.engine == .dia { status = "Page Reader extension" }
-                else if verified { status = "CDP verified previously" }
-                else { status = "\(app.engine.rawValue) · Check CDP…" }
-                let item = menu.addItem(withTitle: "\(app.name) — \(status)", action: #selector(choose(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = app
-                item.isEnabled = busy[app.id] == nil
-                let icon = NSWorkspace.shared.icon(forFile: app.url.path)
-                icon.size = NSSize(width: 16, height: 16)
-                item.image = icon
-            }
-        }
-    }
-
     private func explain(_ title: String, _ message: String) {
         let alert = NSAlert()
         alert.messageText = title
@@ -125,8 +90,8 @@ final class AppAccess: NSObject, NSMenuDelegate {
         alert.runModal()
     }
 
-    @objc private func choose(_ sender: NSMenuItem) {
-        guard let app = sender.representedObject as? AccessApp, busy[app.id] == nil else { return }
+    func choose(_ app: AccessApp) {
+        guard busy[app.id] == nil else { return }
         if app.engine == .dia {
             NSWorkspace.shared.open(app.url)
             return

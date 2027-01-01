@@ -8,6 +8,7 @@ import ApplicationServices
 /// locks onto it, and then the arrows scroll it. A triple tap of ⌘ highlights every clickable
 /// element: arrows move, Return clicks, and it stays open for the next one.
 final class Controller {
+    var onWillOpen: (() -> Void)?
     let tap = KeyTap()
     let model = Model()
     private let overlay = Overlay()
@@ -80,6 +81,7 @@ final class Controller {
     /// Hawkeye doesn't open meanwhile: the Settings pane comes to the front, so a window search
     /// would land in it, and the overlay would hold the keyboard while the switch is turned on.
     private func ready() -> Bool {
+        onWillOpen?()
         guard Permissions.accessibility, tap.running else {
             settingUp = true
             notice("Turn on Hawkeye in Accessibility")
