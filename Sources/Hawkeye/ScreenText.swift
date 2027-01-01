@@ -128,16 +128,60 @@ enum ScreenText {
         }
     }
 
+    /// One thumbnail of the selected control, excluding Hawkeye's own panels.
+    /// Use the display containing its center and keep only the hue after sampling.
+    static func selectionHue(in rect: CGRect) async -> Double? {
+        guard !Task.isCancelled, CGPreflightScreenCaptureAccess(),
+              let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+              let display = content.displays.first(where: {
+                  CGDisplayBounds($0.displayID).contains(CGPoint(x: rect.midX, y: rect.midY))
+              }) else { return nil }
+        let area = rect.intersection(CGDisplayBounds(display.displayID))
+        guard area.width >= 2, area.height >= 2 else { return nil }
+        let mine = content.applications.filter { $0.processID == getpid() }
+        guard let sample = await capture(display, area: area, excluding: mine, maxDimension: 96),
+              !Task.isCancelled else { return nil }
+        return dominantHue(in: sample.image)
+    }
+
+    /// Count chromatic pixels by hue so a small colored icon can stand out
+    /// against a neutral row. Weight vivid pixels above near-gray text edges.
+    static func dominantHue(in image: CGImage) -> Double? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: image.width * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        defer { withExtendedLifetime(context) {} }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        var votes = [Double](repeating: 0, count: 36)
+        for i in stride(from: 0, to: image.width * image.height * 4, by: 4) {
+            let r = Double(pixels[i]), g = Double(pixels[i + 1]), b = Double(pixels[i + 2])
+            let peak = max(r, g, b)
+            let chroma = peak - min(r, g, b)
+            guard chroma >= 24, peak >= 48 else { continue }
+            let hue: Double
+            if peak == r { hue = (g - b) / chroma }
+            else if peak == g { hue = 2 + (b - r) / chroma }
+            else { hue = 4 + (r - g) / chroma }
+            let bin = (Int((hue * 6).rounded()) + 36) % 36
+            votes[bin] += chroma * chroma
+        }
+        guard let best = votes.indices.max(by: { votes[$0] < votes[$1] }), votes[best] > 0 else { return nil }
+        return Double(best) / 36
+    }
+
     /// Reads `bounds`, a part of the display in global coordinates (top-left origin).
     private static func capture(_ display: SCDisplay, area bounds: CGRect,
-                                excluding mine: [SCRunningApplication]) async -> Frame? {
+                                excluding mine: [SCRunningApplication], maxDimension: CGFloat? = nil) async -> Frame? {
         let filter = SCContentFilter(display: display, excludingApplications: mine, exceptingWindows: [])
         let config = SCStreamConfiguration()
-        let scale = CGFloat(filter.pointPixelScale)
+        var scale = CGFloat(filter.pointPixelScale)
+        if let maxDimension { scale = min(scale, maxDimension / max(bounds.width, bounds.height)) }
         let origin = CGDisplayBounds(display.displayID).origin
         config.sourceRect = bounds.offsetBy(dx: -origin.x, dy: -origin.y)
-        config.width = Int(bounds.width * scale)
-        config.height = Int(bounds.height * scale)
+        config.width = max(1, Int(bounds.width * scale))
+        config.height = max(1, Int(bounds.height * scale))
         config.showsCursor = false
         guard !Task.isCancelled,
               let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)

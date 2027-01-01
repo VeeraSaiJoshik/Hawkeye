@@ -2,10 +2,11 @@ import AppKit
 import ApplicationServices
 import Carbon
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = Controller()
+    lazy var appAccess = AppAccess()
     lazy var switcher = Switcher(tap: controller.tap)
-    var commandTab: NSMenuItem!
+    private var menuPanel: MenuPanel?
     var switcherDemo: String?
     var peekDemo = false
     /// Hawkeye's ⌘Tab in place of macOS's, on unless turned off in the menu.
@@ -15,18 +16,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     var statusItem: NSStatusItem!
     let mouseTime = MouseTime()
-    var mouseToday: NSMenuItem!
-    var mouseWeek: NSMenuItem!
-    var mouseAll: NSMenuItem!
-    var mouseInMenuBar: NSMenuItem!
     var mouseTitle: Timer?
     /// Today's mouse share beside the menu bar icon, on unless turned off in the menu.
     var showsMouseShare: Bool {
         get { UserDefaults.standard.object(forKey: "showMouseShare") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "showMouseShare") }
     }
-    var access: NSMenuItem!
-    var screen: NSMenuItem!
     var poll: Timer?
     /// Watches for secure input (password fields, Terminal's Secure Keyboard Entry), which hides
     /// keys from the tap: macOS's ⌘Tab gets the key back meanwhile, so ⌘Tab always works.
@@ -39,35 +34,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = NSImage(systemSymbolName: "scope", accessibilityDescription: "Hawkeye")
         statusItem.button?.toolTip = "Hawkeye: double tap ⌘ for this window, hold ⌘ for the whole screen"
-        let menu = NSMenu()
-        menu.delegate = self
-        menu.addItem(withTitle: "Open Hawkeye", action: #selector(openHawkeye), keyEquivalent: "").target = self
-        let hint = menu.addItem(withTitle: "Or double tap ⌘ (this window)", action: nil, keyEquivalent: "")
-        hint.isEnabled = false
-        let wide = menu.addItem(withTitle: "Hold ⌘, or esc esc: whole screen", action: nil, keyEquivalent: "")
-        wide.isEnabled = false
-        for title in ["⌘⇧Tab: choose a visible window to search", "Hold ⌃⌘: see the windows; arrows focus one", "Triple tap ⌘: arrow through clickable elements", "⌃⌘S: arrow through scrollable areas"] {
-            menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(toggleMenu)
+        controller.tap.onMenu = { [weak self] in
+            DispatchQueue.main.async { self?.toggleMenu() }
         }
-        menu.addItem(.separator())
-        mouseToday = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
-        mouseWeek = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
-        mouseAll = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
-        for item in [mouseToday, mouseWeek, mouseAll] { item?.isEnabled = false }
-        mouseInMenuBar = menu.addItem(withTitle: "Show Today's Mouse Share in the Menu Bar",
-                                      action: #selector(toggleMouseShare), keyEquivalent: "")
-        mouseInMenuBar.target = self
-        menu.addItem(.separator())
-        access = menu.addItem(withTitle: "", action: #selector(requestAccess), keyEquivalent: "")
-        access.target = self
-        screen = menu.addItem(withTitle: "", action: #selector(requestScreen), keyEquivalent: "")
-        screen.target = self
-        commandTab = menu.addItem(withTitle: "Replace ⌘Tab", action: #selector(toggleCommandTab), keyEquivalent: "")
-        commandTab.target = self
-        menu.addItem(withTitle: "Relaunch Hawkeye", action: #selector(relaunch), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Hawkeye", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        statusItem.menu = menu
+        controller.onWillOpen = { [weak self] in
+            if let panel = self?.menuPanel, panel.isVisible { panel.orderOut(nil) }
+        }
 
         if peekDemo {
             // `--peek-demo`: the ⌃⌘ window map for a few seconds, then quit.
@@ -192,18 +166,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let title = showsMouseShare && today.active > 0 ? " \(today.share)" : ""
         if statusItem.button?.title != title { statusItem.button?.title = title }
         statusItem.button?.imagePosition = .imageLeading
-        statusItem.button?.toolTip = "Hawkeye: double tap ⌘ for this window, hold ⌘ for the whole screen\n"
+        statusItem.button?.toolTip = "Hawkeye menu (⌃⌘,)\nDouble tap ⌘ for this window, hold ⌘ for the whole screen\n"
             + "Mouse today: \(InputTally.duration(today.mouse)), \(today.share) of the time you used the keyboard or mouse"
     }
 
     @objc func toggleMouseShare() {
         showsMouseShare.toggle()
         showMouseShare()
-    }
-
-    private func describe(_ tally: InputTally, _ when: String) -> String {
-        tally.active == 0 ? "Mouse \(when): nothing yet"
-            : "Mouse \(when): \(InputTally.duration(tally.mouse)) · \(tally.share) of active time"
     }
 
     @objc func toggleCommandTab() {
@@ -216,34 +185,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         SystemSwitcher.restore()
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        let trusted = AXIsProcessTrusted()
-        access.title = trusted
-            ? (controller.tap.running ? "Accessibility access granted" : "Starting keyboard watcher…")
-            : "Grant Accessibility Access…"
-        access.isEnabled = !trusted
-        let recording = Permissions.screenRecording
-        screen.title = recording ? "Screen Recording granted (OCR on)" : "Allow Screen Recording for OCR…"
-        screen.isEnabled = !recording
-        commandTab.state = wantsCommandTab ? .on : .off
-        mouseToday.title = describe(mouseTime.today, "today")
-        mouseWeek.title = describe(mouseTime.week, "in the last 7 days")
-        let since = mouseTime.firstDay.flatMap { Self.since($0) } ?? "so far"
-        mouseAll.title = describe(mouseTime.ledger.allTime, since)
-        mouseInMenuBar.state = showsMouseShare ? .on : .off
+    @objc func toggleMenu() {
+        if let menuPanel, menuPanel.isVisible {
+            menuPanel.orderOut(nil)
+            return
+        }
+        showMenu()
     }
 
-    /// "2026-12-22" → "since Dec 22".
-    private static func since(_ day: String) -> String? {
-        let parse = DateFormatter()
-        parse.dateFormat = "yyyy-MM-dd"
-        guard let date = parse.date(from: day) else { return nil }
-        let show = DateFormatter()
-        show.setLocalizedDateFormatFromTemplate("MMMd")
-        return "since \(show.string(from: date))"
+    private func showMenu() {
+        if controller.isOpen { controller.close() }
+        if menuPanel == nil { menuPanel = MenuPanel(delegate: self) }
+        appAccess.refresh()
+        menuPanel?.show()
     }
 
-    @objc func requestScreen() { Permissions.requestScreenRecording() }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showMenu()
+        return true
+    }
 
     /// macOS applies a new Screen Recording grant only to a fresh launch.
     @objc func relaunch() {
@@ -257,12 +217,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openHawkeye() {
-        // Let the menu close first so the frontmost app is the one you were using. Like the ⌘
-        // double tap, it asks for any missing permission instead of opening.
+        menuPanel?.orderOut(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.controller.activate(.screen) }
     }
 
-    @objc func requestAccess() { Permissions.requestAccessibility() }
 }
 
 /// `Hawkeye --dump <word> [--window]`: print the ranked matches and exit, without any UI.
@@ -400,6 +358,8 @@ func dom() -> Never {
 // Started by a browser as the page reader's helper: nothing else of Hawkeye runs (no ⌘Tab
 // watcher, no menu bar item). The first argument is the extension's origin.
 if CommandLine.arguments.dropFirst().first?.hasPrefix("chrome-extension://") == true { PageLink.serve() }
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--hold-app-pipe",
+   let pid = pid_t(CommandLine.arguments[2]), pid > 0 { AppPipe.hold(until: pid) }
 
 let arguments = CommandLine.arguments
 if let i = arguments.firstIndex(of: "--watch-cmd-tab"), i + 1 < arguments.count, let pid = pid_t(arguments[i + 1]) {

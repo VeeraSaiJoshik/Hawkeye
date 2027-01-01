@@ -46,6 +46,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/Hawkeye.iconset"
 cp "$bin/Hawkeye" "$app/Contents/MacOS/"
 plutil -lint Resources/Info.plist
 cp Resources/Info.plist "$app/Contents/"
+# The desktop reader runs the same fixed script as the browser extension.
+cp Extension/page.js "$app/Contents/Resources/page.js"
 swift scripts/icon.swift "$work/Hawkeye.iconset"
 iconutil -c icns "$work/Hawkeye.iconset" -o "$app/Contents/Resources/Hawkeye.icns"
 codesign --force --sign "$identity" --timestamp=none "$app"
@@ -54,7 +56,13 @@ codesign --verify --strict "$app"
 new="$(requirement "$app")"
 old=""
 if [[ -e "$installed" ]]; then old="$(requirement "$installed")"; fi
-pkill -x Hawkeye && sleep 0.5 || true
+# A connected desktop app can quit when its private pipe closes. Leave its
+# pipe holder running until that app exits, including during Hawkeye updates.
+for pid in $(pgrep -x Hawkeye || true); do
+  if [[ "$(ps -p "$pid" -o args= || true)" == "$installed/Contents/MacOS/Hawkeye" ]]; then
+    kill "$pid" && sleep 0.5 || true
+  fi
+done
 if [[ -e "$installed" ]]; then mv "$installed" "$work/previous.app"; fi
 mv "$app" "$installed"
 if [[ "$new" != "$old" ]]; then

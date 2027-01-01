@@ -178,103 +178,40 @@ enum Match {
 enum Nav {
     enum Direction: Int, CaseIterable {
         case up, down, left, right
-        var opposite: Direction {
-            switch self {
-            case .up: return .down
-            case .down: return .up
-            case .left: return .right
-            case .right: return .left
-            }
-        }
     }
 
-    /// The control to move to from `from`, or nil when nothing lies that way. Controls lined up
-    /// with the current one (sharing a row for ←/→, a column for ↑/↓) win over nearer ones that
-    /// are not; among those, the nearest center wins.
+    /// Two diagonals through the source center bound each arrow's 90° sector.
+    /// A center on the boundary is reachable with either adjacent arrow.
     static func pick(from: CGRect, _ direction: Direction, among candidates: [CGRect]) -> Int? {
         let center = CGPoint(x: from.midX, y: from.midY)
-        var best: (index: Int, score: CGFloat)?
-        for (index, c) in candidates.enumerated() {
-            // Skip the control itself and anything wrapped around it (its row, its group).
-            if c.contains(center) { continue }
-            let along: CGFloat, gap: CGFloat, offset: CGFloat
+        var best: Int?
+        var nearest = CGFloat.infinity
+        var bestOffset = CGFloat.infinity
+        for (index, candidate) in candidates.enumerated() {
+            // Skip the control itself and containers wrapped around it.
+            guard !candidate.contains(center) else { continue }
+            let dx = candidate.midX - center.x, dy = candidate.midY - center.y
+            let forward: CGFloat, offset: CGFloat
             switch direction {
-            case .right: along = c.midX - from.midX
-            case .left: along = from.midX - c.midX
-            case .down: along = c.midY - from.midY
-            case .up: along = from.midY - c.midY
+            case .right: (forward, offset) = (dx, abs(dy))
+            case .left:  (forward, offset) = (-dx, abs(dy))
+            case .down:  (forward, offset) = (dy, abs(dx))
+            case .up:    (forward, offset) = (-dy, abs(dx))
             }
-            guard along > 1 else { continue }
-            if direction == .left || direction == .right {
-                gap = max(0, c.minY - from.maxY, from.minY - c.maxY)
-                offset = abs(c.midY - from.midY)
-            } else {
-                gap = max(0, c.minX - from.maxX, from.minX - c.maxX)
-                offset = abs(c.midX - from.midX)
+            guard forward > 0, offset <= forward else { continue }
+            let distance = hypot(dx, dy)
+            if distance < nearest || (distance == nearest && offset < bestOffset) {
+                best = index
+                nearest = distance
+                bestOffset = offset
             }
-            let score = (gap > 0 ? 100_000 : 0) + along + 2 * gap + 0.2 * offset
-            if best == nil || score < best!.score { best = (index, score) }
         }
-        return best?.index
+        return best
     }
 
-    /// Where each arrow leads from each item: `links[item][direction.rawValue]`, nil at an edge.
-    /// `pick` alone skips some items (one that always loses to a neighbour, one inside another),
-    /// so those are spliced in: A→B becomes A→skipped→B. From any item, the arrows can then
-    /// reach every other one.
+    /// The window map and diagnostic output use exactly the same moves as the overlay.
     static func links(_ frames: [CGRect]) -> [[Int?]] {
-        var links = frames.map { frame in Direction.allCases.map { pick(from: frame, $0, among: frames) } }
-        guard frames.count > 1 else { return links }
-
-        func distance(_ a: Int, _ b: Int) -> CGFloat {
-            let dx = frames[b].midX - frames[a].midX, dy = frames[b].midY - frames[a].midY
-            return dx * dx + dy * dy
-        }
-        func heading(_ a: Int, _ b: Int) -> Direction {
-            let dx = frames[b].midX - frames[a].midX, dy = frames[b].midY - frames[a].midY
-            return abs(dx) > abs(dy) ? (dx > 0 ? .right : .left) : (dy > 0 ? .down : .up)
-        }
-        /// Marks everything reachable from the item, along the links or (backward) against them.
-        func spread(from start: Int, over next: [[Int]], into seen: inout [Bool]) {
-            var stack = [start]
-            seen[start] = true
-            while let i = stack.popLast() {
-                for j in next[i] where !seen[j] {
-                    seen[j] = true
-                    stack.append(j)
-                }
-            }
-        }
-
-        // Skipped items: put each on the way from its nearest reachable neighbour.
-        var seen = [Bool](repeating: false, count: frames.count)
-        spread(from: 0, over: links.map { $0.compactMap { $0 } }, into: &seen)
-        while let skipped = seen.firstIndex(of: false) {
-            let near = frames.indices.filter { seen[$0] }.min { distance($0, skipped) < distance($1, skipped) }!
-            let way = heading(near, skipped)
-            if let onward = links[near][way.rawValue] { links[skipped][way.rawValue] = onward }
-            links[skipped][way.opposite.rawValue] = near
-            links[near][way.rawValue] = skipped
-            spread(from: skipped, over: links.map { $0.compactMap { $0 } }, into: &seen)
-        }
-
-        // Groups the arrows can enter but not leave: their topmost item has nothing above it, so
-        // some arrow there leads nowhere. Let it lead to the nearest item outside.
-        func returning() -> [Bool] {
-            var back = [[Int]](repeating: [], count: frames.count)
-            for (i, ways) in links.enumerated() { for j in ways { if let j { back[j].append(i) } } }
-            var returns = [Bool](repeating: false, count: frames.count)
-            spread(from: 0, over: back, into: &returns)
-            return returns
-        }
-        var returns = returning()
-        while let (item, way) = frames.indices.lazy.filter({ !returns[$0] }).compactMap({ i in
-            links[i].firstIndex(where: { $0 == nil }).map { (i, $0) }
-        }).first {
-            links[item][way] = frames.indices.filter { returns[$0] }.min { distance($0, item) < distance($1, item) }
-            returns = returning()
-        }
-        return links
+        frames.map { frame in Direction.allCases.map { pick(from: frame, $0, among: frames) } }
     }
 }
 
@@ -361,12 +298,14 @@ final class Walker {
     /// window scope, only the front app's focused window, unless it has none (the desktop, say):
     /// then every window.
     func windows(_ scope: Search.Scope = .screen) -> [Window] {
-        let all = allWindows()
-        guard scope == .window, let first = all.first, first.focused else { return all }
-        return [first]
+        allWindows(stopAtFocus: scope == .window)
     }
 
-    private func allWindows() -> [Window] {
+    /// Keep the full compositor list for occlusion, but don't wait on unrelated
+    /// apps' AX servers when navigating controls inside a known app.
+    func windows(of pid: pid_t) -> [Window] { allWindows(only: pid) }
+
+    private func allWindows(only: pid_t? = nil, stopAtFocus: Bool = false) -> [Window] {
         let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         let mine = getpid()
@@ -387,8 +326,10 @@ final class Walker {
         displays = ids.prefix(Int(count)).map { CGDisplayBounds($0) }
 
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        var pids: [pid_t] = front.map { [$0] } ?? []
-        for entry in listed where !pids.contains(entry.pid) { pids.append(entry.pid) }
+        var pids: [pid_t] = (only ?? front).map { [$0] } ?? []
+        if only == nil {
+            for entry in listed where !pids.contains(entry.pid) { pids.append(entry.pid) }
+        }
 
         var result: [Window] = []
         var used: Set<Int> = []
@@ -411,8 +352,10 @@ final class Walker {
                 let isFocused = pid == front && focused.map { CFEqual($0, window) } == true
                 if pid == front { rank -= 100_000 }
                 if isFocused { rank -= 100_000 }
-                result.append(Window(element: window, pid: pid, appName: name, frame: frame,
-                                     exposed: exposed, rank: rank, cgIndex: match.index, focused: isFocused))
+                let candidate = Window(element: window, pid: pid, appName: name, frame: frame,
+                                       exposed: exposed, rank: rank, cgIndex: match.index, focused: isFocused)
+                if stopAtFocus && isFocused { return [candidate] }
+                result.append(candidate)
             }
         }
         return result.sorted { $0.rank < $1.rank }
@@ -432,7 +375,9 @@ final class Walker {
     }
 
     /// Whether the page reader answers for what is here, instead of Accessibility.
-    private func fromPage(_ frame: CGRect) -> Bool { page?.covers(CGPoint(x: frame.midX, y: frame.midY)) ?? false }
+    private func fromPage(_ frame: CGRect, scrolling: Bool = false) -> Bool {
+        page?.covers(CGPoint(x: frame.midX, y: frame.midY), scrolling: scrolling) ?? false
+    }
 
     /// The page's own elements that show: none hidden behind another window.
     func pageTargets(_ targets: [Target], in window: Window) -> [Target] {
@@ -491,7 +436,7 @@ final class Walker {
         let sized = !frame.isNull && frame.width >= 2 && frame.height >= 2
         // Scrolled away or outside the window: nothing below is visible either.
         if sized && !frame.intersects(clip) { return }
-        if role == "AXWebArea", let page, page.whole, Self.close(frame, page.area) { return }
+        if role == "AXWebArea", let page, page.holes.isEmpty, page.replacesAX(), Self.close(frame, page.area) { return }
 
         // Each name with whether it is drawn as text (a title, a value, a placeholder) or only
         // describes an icon (its accessibility label or tooltip). Static text draws its label.
@@ -633,7 +578,8 @@ final class Walker {
             nodes += 1
             if nodes >= 12_000 || nodes % 100 == 0 && Date() >= budget { stopped = true }
             guard !stopped, depth < 80 else { return }
-            if node.role == "AXWebArea", let page = self.page, page.whole, Self.close(node.frame, page.area) { return }
+            if node.role == "AXWebArea", let page = self.page, page.holes.isEmpty,
+               page.replacesAX(scrolling: true), Self.close(node.frame, page.area) { return }
             let web = web || node.role == "AXWebArea"
             if node.role == "AXScrollArea" || node.role == "AXWebArea" { found.append((node.element, node.label, node.frame)) }
             var inScroller = inScroller || node.role == "AXScrollArea"
@@ -659,7 +605,8 @@ final class Walker {
         let shown = found.map { $0.frame.intersection(window.frame) }
         return Panes.pick(shown).compactMap { i in
             let frame = shown[i]
-            guard visible(CGPoint(x: frame.midX, y: frame.midY), cgIndex: window.cgIndex), !fromPage(frame) else { return nil }
+            guard visible(CGPoint(x: frame.midX, y: frame.midY), cgIndex: window.cgIndex),
+                  !fromPage(frame, scrolling: true) else { return nil }
             return Target(element: found[i].element, window: window.element, pid: window.pid, appName: window.appName,
                           label: found[i].label, role: "AXScrollArea", frame: frame, rank: window.rank,
                           quality: 0, kind: .scroll)
@@ -966,9 +913,8 @@ final class Search {
                        done: @escaping (_ window: AXUIElement?, _ bounds: CGRect, _ start: CGRect?, _ items: [Target]) -> Void) {
         queue.async {
             let walker = Walker(query: "", everything: true)
-            let windows = walker.windows()
             guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                  let window = windows.first(where: { $0.pid == pid }) else {
+                  let window = walker.windows(of: pid).first else {
                 DispatchQueue.main.async { done(nil, .zero, nil, []) }
                 return
             }
@@ -996,7 +942,7 @@ final class Search {
         queue.async {
             let walker = Walker(query: "", everything: true)
             guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                  let window = walker.windows().first(where: { $0.pid == pid }) else {
+                  let window = walker.windows(of: pid).first else {
                 DispatchQueue.main.async { done(nil, []) }
                 return
             }
@@ -1011,7 +957,9 @@ final class Search {
         queue.async {
             let walker = Walker(query: "", everything: true)
             var items: [Target] = []
-            if let found = walker.windows().first(where: { CFEqual($0.element, window) }) {
+            var pid: pid_t = 0
+            if AXUIElementGetPid(window, &pid) == .success,
+               let found = walker.windows(of: pid).first(where: { CFEqual($0.element, window) }) {
                 walker.page = Self.snapshot(found)
                 items = walker.controls(found)
             }

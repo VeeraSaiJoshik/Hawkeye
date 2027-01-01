@@ -57,9 +57,7 @@ final class Model {
     var notice: String? { didSet { layoutBar() } }
     var searching = false
     var message: String?
-    var targets: [Shown] = [] { didSet { links = nil } }
-    /// Where the arrow keys lead between the matches (see `Nav.links`), worked out when needed.
-    @ObservationIgnored private var links: (indices: [Int], ways: [[Int?]])?
+    var targets: [Shown] = []
     var selected = 0
     /// A control reached with ⌘⇧ + arrow keys. It need not be a match; a plain arrow returns to them.
     var focus: Shown?
@@ -89,8 +87,7 @@ final class Model {
         }
     }
 
-    /// The box around what Return will press. It is drawn on its own, right on the control,
-    /// rather than flying there from the bar; pressing swells it briefly.
+    /// Destination for the moving glass. Only Return enlarges it in place.
     var highlight: CGRect? {
         guard let current else { return nil }
         // A scrollable area can fill the screen: its box sits just inside its edge.
@@ -202,17 +199,10 @@ final class Model {
     /// place of their own on screen, so they are left out.
     func neighbour(_ direction: Nav.Direction) -> Int? {
         guard let current else { return nil }
-        if links == nil {
-            let placed = targets.indices.filter { targets[$0].target.kind != .menu }
-            links = (placed, Nav.links(placed.map { targets[$0].target.exposed ?? targets[$0].target.frame }))
-        }
-        guard let links else { return nil }
-        if focus == nil, let i = links.indices.firstIndex(of: selected) {
-            return links.ways[i][direction.rawValue].map { links.indices[$0] }
-        }
-        // On a control reached with ⌘⇧ + arrows: the nearest match that way.
-        return Nav.pick(from: current.target.frame, direction, among: links.indices.map { targets[$0].target.frame })
-            .map { links.indices[$0] }
+        let placed = targets.indices.filter { targets[$0].target.kind != .menu }
+        let frames = placed.map { targets[$0].target.exposed ?? targets[$0].target.frame }
+        return Nav.pick(from: current.target.exposed ?? current.target.frame, direction, among: frames)
+            .map { placed[$0] }
     }
 
     /// The next match in order, leaving any control reached with ⌘⇧ + arrows.
@@ -313,6 +303,7 @@ private let spring = Animation.spring(response: 0.42, dampingFraction: 0.74)
 struct ScreenOverlay: View {
     let model: Model
     let screen: CGRect
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func local(_ rect: CGRect) -> CGRect {
         CGRect(x: rect.minX - screen.minX, y: screen.maxY - rect.maxY, width: rect.width, height: rect.height)
@@ -321,48 +312,40 @@ struct ScreenOverlay: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            if model.phase == .targeting && model.mode == .windows {
-                // Overlapping windows should not accumulate opaque fills.
-                Marks(rects: model.targets.map { local($0.rect).insetBy(dx: 5, dy: 5) })
-            } else if model.phase == .targeting && model.mode == .click {
-                // There can be hundreds: drawn in one go, and fainter than matches.
-                Marks(rects: model.targets.map { local($0.rect) })
-                    .transition(.opacity)
-            } else if model.phase == .targeting && !model.locked {
-                ForEach(model.targets) { shown in
-                    if shown.id != model.current?.id { Outline(shown: shown, rect: local(shown.rect)) }
-                }
+            if model.phase == .targeting && !model.locked {
+                Marks(rects: model.targets.compactMap { shown in
+                    guard shown.id != model.current?.id, shown.rect.intersects(screen) else { return nil }
+                    return local(shown.rect)
+                }, active: model.highlight.map(local))
+                .equatable()
                 .transition(.opacity)
             }
             if let box = model.highlight, let current = model.current {
-                // A new view for each selection: it pops up in place instead of sliding over.
-                Highlight(rect: local(box), pressing: model.phase == .pressing)
-                    .id(current.id)
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
-                if model.phase == .targeting, current.windowAnchor.map({ screen.contains($0) }) ?? true {
-                    let inside = current.target.kind == .scroll || model.mode == .windows
-                    Chip(model: model, shown: current)
-                        .fixedSize()
-                        .position(chipCenter(for: local(box), inside: inside))
-                        .id(current.id)
+                if box.intersects(screen) {
+                    Highlight(rect: local(box), sample: current.target.exposed ?? current.target.frame,
+                              pressing: model.phase == .pressing)
                         .transition(.opacity)
                 }
+                let anchor = current.windowAnchor ?? CGPoint(x: current.rect.midX, y: current.rect.midY)
+                if screen.contains(anchor) {
+                    let width = min(440, screen.width - 32)
+                    let top = CGRect(x: (screen.width - width) / 2, y: 42, width: width, height: 52)
+                    let avoid = current.target.kind != .scroll && current.target.kind != .window
+                        && top.insetBy(dx: -8, dy: -8).intersects(local(box))
+                    Chip(model: model, shown: current)
+                        .frame(width: width, height: top.height)
+                        .modifier(Shake(amount: reduceMotion ? 0 : CGFloat(model.shakes)))
+                        .animation(.easeInOut(duration: 0.45), value: model.shakes)
+                        .position(x: top.midX, y: avoid ? screen.height - 56 : top.midY)
+                        .transition(.opacity)
+                }
+            } else {
+                Bubble(model: model, rect: local(model.bubble))
             }
-            Bubble(model: model, rect: local(model.bubble))
         }
         .frame(width: screen.width, height: screen.height)
-        .animation(spring, value: model.bubble)
+        .animation(reduceMotion ? nil : spring, value: model.bubble)
         .animation(.easeOut(duration: 0.12), value: model.phase)
-        .animation(.easeOut(duration: 0.1), value: model.current?.id)
-    }
-
-    private func chipCenter(for rect: CGRect, inside: Bool) -> CGPoint {
-        let x = min(max(rect.midX, 260), screen.width - 260)
-        // Keep window and scroll-area labels inside the display even for a thin visible edge.
-        if inside { return CGPoint(x: x, y: max(34, min(rect.maxY, screen.height) - 34)) }
-        let below = rect.maxY + 26
-        let y = below + 20 < screen.height ? below : rect.minY - 26
-        return CGPoint(x: x, y: y)
     }
 }
 
@@ -391,31 +374,6 @@ private struct Bubble: View {
         .modifier(Shake(amount: CGFloat(model.shakes)))
         .position(x: rect.midX, y: rect.midY)
         .animation(.easeInOut(duration: 0.45), value: model.shakes)
-    }
-}
-
-/// A glass frame with an open center around the control Return will press, so the control
-/// itself stays readable.
-struct Highlight: View {
-    let rect: CGRect
-    let pressing: Bool
-
-    var body: some View {
-        let corner = min(12, rect.height / 2)
-        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
-        let ring = Ring(corner: corner, width: 5)
-        ZStack {
-            ring.fill(.clear)
-                .glassEffect(.regular.tint(.cyan.opacity(0.25)), in: ring)
-            shape.inset(by: 5).strokeBorder(.white.opacity(0.9), lineWidth: 1)
-            shape.strokeBorder(
-                LinearGradient(colors: [.white, .cyan, .white.opacity(0.8)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing),
-                lineWidth: 1.5)
-                .shadow(color: .cyan.opacity(pressing ? 1 : 0.9), radius: pressing ? 14 : 8)
-        }
-        .frame(width: max(rect.width, 1), height: max(rect.height, 1))
-        .position(x: rect.midX, y: rect.midY)
     }
 }
 
@@ -456,109 +414,68 @@ private struct Prompt: View {
     }
 }
 
-/// Thin outlines around every clickable element.
-struct Marks: View, Equatable {
-    let rects: [CGRect]
-
-    var body: some View {
-        Canvas { context, _ in
-            for rect in rects {
-                let box = rect.insetBy(dx: -2, dy: -2)
-                let path = Path(roundedRect: box, cornerRadius: min(7, box.height / 2), style: .continuous)
-                context.stroke(path, with: .color(.black.opacity(0.35)), lineWidth: 2.5) // for light pages
-                context.stroke(path, with: .color(.cyan.opacity(0.75)), lineWidth: 1)
-            }
-        }
-    }
-}
-
-private struct Outline: View {
-    let shown: Shown
-    let rect: CGRect
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: min(9, rect.height / 2 + 3), style: .continuous)
-        shape.fill(Color.cyan.opacity(0.08))
-            .overlay(
-                shape.strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5)
-            )
-            .shadow(color: .black.opacity(0.45), radius: 3)
-            .frame(width: rect.width + 8, height: rect.height + 6)
-            .position(x: rect.midX, y: rect.midY)
-    }
-}
-
+/// Keep context in one place so the label doesn't follow the selection across nearby controls.
 private struct Chip: View {
     let model: Model
     let shown: Shown
+    @Environment(\.accessibilityReduceTransparency) private var opaque
 
     var body: some View {
         HStack(spacing: 10) {
             if let icon = shown.icon {
-                Image(nsImage: icon).resizable().frame(width: 20, height: 20)
+                Image(nsImage: icon).resizable().frame(width: 30, height: 30)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(shown.target.label.isEmpty ? (shown.target.kind == .scroll ? "Scrollable area" : shown.target.role)
-                                                : shown.target.label)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                    .frame(maxWidth: 300, alignment: .leading)
+                Text(shown.target.label.isEmpty ? fallback : shown.target.label)
+                    .font(.system(size: 14, weight: .semibold))
                 Text(shown.target.detail ?? subtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.72))
             }
-            Divider().frame(height: 22)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if model.focus == nil {
-                Text("\(model.selected + 1) of \(model.targets.count)\(model.searching ? "+" : "")")
-                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                Text("\(model.selected + 1) / \(model.targets.count)\(model.searching ? "+" : "")")
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.74))
             }
-            Text(hint)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.tertiary)
+            Label(hint, systemImage: scrolls ? "arrow.up.arrow.down" : "return")
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 11).frame(height: 28)
+                .background(.white.opacity(0.14), in: Capsule())
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .glassEffect(.regular, in: Capsule())
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).frame(maxHeight: .infinity)
+        .foregroundStyle(.white)
+        .background {
+            if opaque { Capsule().fill(Color(white: 0.12)) }
+            else {
+                Capsule().fill(Color(white: 0.09).opacity(0.68))
+                    .glassEffect(.regular.tint(.black.opacity(0.45)), in: Capsule())
+            }
+        }
+        .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 1))
+        .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
     }
 
+    private var scrolls: Bool { shown.target.kind == .scroll && (model.mode != .scroll || model.locked) }
+
     private var hint: String {
-        if model.mode == .windows { return "← ↑ ↓ → choose  ↩ search  esc" }
-        if model.mode == .scroll { return model.locked ? "← ↑ ↓ → scroll  esc" : "← ↑ ↓ → choose  ↩ scroll  esc" }
-        if model.mode == .click { return "← ↑ ↓ → move  ↩ click  esc" }
-        if shown.target.kind == .scroll { return "⌥← →  ↑ ↓ scroll  esc" }
-        return model.focus == nil ? "← ↑ ↓ →  ↩  esc" : "⌘⇧ arrows  ↩  esc"
+        if model.mode == .windows { return "Search" }
+        if shown.target.kind == .scroll { return "Scroll" }
+        return "Click"
+    }
+
+    private var fallback: String {
+        if shown.target.kind == .scroll { return "Scrollable area" }
+        let role = shown.target.role
+        return role.hasPrefix("AX") ? String(role.dropFirst(2)) : role
     }
 
     private var subtitle: String {
-        let role = shown.target.role.hasPrefix("AX") ? String(shown.target.role.dropFirst(2)) : shown.target.role
-        switch shown.target.tier {
-        case .icon: return "\(shown.target.appName) · icon labelled for accessibility"
-        default: return model.focus != nil ? "\(shown.target.appName) · \(role)" : shown.target.appName
-        }
-    }
-}
-
-/// A rounded-rectangle frame. The inner edge is wound the opposite way, so it is a hole.
-struct Ring: Shape {
-    var corner: CGFloat
-    var width: CGFloat
-
-    var animatableData: CGFloat {
-        get { corner }
-        set { corner = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path(roundedRect: rect, cornerRadius: corner, style: .continuous)
-        let inner = rect.insetBy(dx: width, dy: width)
-        guard inner.width > 0, inner.height > 0 else { return path }
-        let hole = Path(roundedRect: inner, cornerRadius: max(corner - width, 2), style: .continuous)
-        // Mirroring about the vertical center line reverses the winding direction.
-        let mirror = CGAffineTransform(translationX: inner.midX, y: 0).scaledBy(x: -1, y: 1)
-            .translatedBy(x: -inner.midX, y: 0)
-        path.addPath(hole, transform: mirror)
-        return path
+        if !model.query.isEmpty { return "\(shown.target.appName) · “\(model.query)”" }
+        if shown.target.tier == .icon { return "\(shown.target.appName) · Accessibility label" }
+        return shown.target.appName
     }
 }
 

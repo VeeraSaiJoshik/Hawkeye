@@ -9,6 +9,7 @@ struct PageRead {
     /// The page's viewport on screen, from its AXWebArea.
     let area: CGRect
     let holes: [CGRect]
+    var partial = false
     var items: [Target] = []
     var areas: [Target] = []
     var offsets: [Int: ScrollPosition] = [:]
@@ -16,10 +17,19 @@ struct PageRead {
     /// Where elements asked for with `frames` are now, nil for those gone.
     var frames: [Int: CGRect?] = [:]
 
-    /// Whether Hawkeye takes what is at this point from the page.
-    func covers(_ point: CGPoint) -> Bool { area.contains(point) && !holes.contains { $0.contains(point) } }
-    /// The whole page could be read, so its Accessibility subtree needn't be walked at all.
-    var whole: Bool { holes.isEmpty }
+    /// A loading shell can answer with a viewport but no controls. A scroll box
+    /// alone must not hide buttons (or vice versa) from the Accessibility walk.
+    func replacesAX(scrolling: Bool = false) -> Bool {
+        !partial && (scrolling ? !areas.isEmpty : !items.isEmpty || !matches.isEmpty)
+    }
+
+    func covers(_ point: CGPoint, scrolling: Bool = false) -> Bool {
+        guard area.contains(point), !holes.contains(where: { $0.contains(point) }) else { return false }
+        if !partial { return replacesAX(scrolling: scrolling) }
+        // A time-limited read owns only the controls it actually returned.
+        if scrolling { return areas.contains { $0.frame.contains(point) } }
+        return items.contains { $0.frame.contains(point) } || matches.contains { $0.frame.contains(point) }
+    }
 }
 
 /// Positions arrive in CSS pixels of the page's viewport. The viewport's place on screen comes
@@ -44,6 +54,20 @@ struct PageGeometry: Equatable {
         return shaped.count == 1 ? shaped[0] : nil
     }
 
+    /// Some desktop hosts expose only the title bar to AX. Use the content
+    /// below it only if Chromium and macOS agree on the enclosing window.
+    static func desktop(viewport: CGSize, outer: [String: Any]?, window: CGRect?) -> PageGeometry? {
+        guard let window, let outer, let x = number(outer["x"]), let y = number(outer["y"]),
+              let w = number(outer["w"]), let h = number(outer["h"]),
+              Walker.close(CGRect(x: x, y: y, width: w, height: h), window),
+              viewport.width > 0, viewport.height > 0 else { return nil }
+        let scale = window.width / viewport.width
+        let height = viewport.height * scale
+        guard (0.2...6).contains(scale), (-2...90).contains(window.height - height) else { return nil }
+        return PageGeometry(area: CGRect(x: window.minX, y: window.maxY - height,
+                                         width: window.width, height: height), scale: scale)
+    }
+
     func screen(_ value: Any?) -> CGRect? {
         guard let r = value as? [String: Any], let x = Self.number(r["x"]), let y = Self.number(r["y"]),
               let w = Self.number(r["w"]), let h = Self.number(r["h"]) else { return nil }
@@ -66,7 +90,16 @@ enum Pages {
     /// the reader answers for the active tab of the last focused window.
     static func read(_ op: String, query: String? = nil, ids: [Int] = [], pid: pid_t, window: AXUIElement,
                      appName: String, rank: Int) -> PageRead? {
-        guard PageLink.available(for: pid), Walker.attribute(window, "AXMain") as? Bool == true else { return nil }
+        let desktop = DesktopReader.reader(for: pid)
+        if desktop != nil {
+            // Some embedded windows never report AXMain. Match the exact
+            // focused window of the active application instead.
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  let focused = Walker.element(Walker.attribute(AXUIElementCreateApplication(pid), "AXFocusedWindow")),
+                  CFEqual(focused, window) else { return nil }
+        } else {
+            guard PageLink.available(for: pid), Walker.attribute(window, "AXMain") as? Bool == true else { return nil }
+        }
         var body: [String: Any] = ["op": op]
         if let query { body["query"] = query }
         if !ids.isEmpty { body["ids"] = ids }
@@ -74,7 +107,11 @@ enum Pages {
         let answered = DispatchSemaphore(value: 0)
         let box = Box()
         DispatchQueue.global(qos: .userInitiated).async {
-            box.reply = PageLink.request(pid, body, timeout: timeout)
+            if let desktop {
+                box.reply = desktop.request(body, timeout: timeout)
+            } else {
+                box.reply = PageLink.request(pid, body, timeout: timeout)
+            }
             answered.signal()
         }
         // Usually the page is what is in the middle of the window: one hit test. Else, look for it.
@@ -84,8 +121,14 @@ enum Pages {
               let width = PageGeometry.number(viewport["w"]), let height = PageGeometry.number(viewport["h"]) else { return nil }
         let size = CGSize(width: width, height: height), url = reply["url"] as? String ?? ""
         guard let geometry = likely.flatMap({ PageGeometry.match(viewport: size, url: url, among: [$0]) })
-                ?? PageGeometry.match(viewport: size, url: url, among: Self.webAreas(window)) else { return nil }
-        return build(reply, geometry, query: query, pid: pid, window: window, appName: appName, rank: rank)
+                ?? PageGeometry.match(viewport: size, url: url, among: Self.webAreas(window))
+                ?? desktop.flatMap({ _ in PageGeometry.desktop(viewport: size, outer: reply["outer"] as? [String: Any],
+                                                               window: Walker.frame(window)) }) else { return nil }
+        let page = build(reply, geometry, query: query, pid: pid, window: window, appName: appName, rank: rank)
+        if let desktop, op == "snapshot", !page.items.isEmpty {
+            DispatchQueue.main.async { desktop.onControls?() }
+        }
+        return page
     }
 
     private final class Box: @unchecked Sendable { var reply: [String: Any]? }
@@ -101,7 +144,8 @@ enum Pages {
     static func build(_ reply: [String: Any], _ geometry: PageGeometry, query: String?, pid: pid_t, window: AXUIElement,
                       appName: String, rank: Int) -> PageRead {
         var page = PageRead(area: geometry.area,
-                            holes: (reply["holes"] as? [Any] ?? []).compactMap { geometry.screen($0) })
+                            holes: (reply["holes"] as? [Any] ?? []).compactMap { geometry.screen($0) },
+                            partial: reply["partial"] as? Bool == true)
         func target(_ item: [String: Any], role: String, frame: CGRect, kind: Target.Kind = .control) -> Target {
             var t = Target(element: nil, window: window, pid: pid, appName: appName,
                            label: item["label"] as? String ?? "", role: role, frame: frame, rank: rank,

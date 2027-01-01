@@ -11,10 +11,11 @@ Press any button on screen from the keyboard.
      straight away (or widens, if it's already open).
    - With no focused window (the desktop, say), the double tap searches the whole screen.
 2. **Type a word** and press **Return**, e.g. `save`.
-3. The bar stays under the notch, and a separate glass box pops up right on the best match:
-   what Return will press. The **arrow keys** move between the matches: to the nearest one that
-   way, and past the edge on to the menu bar commands. Every match can be reached. (Tab does
-   nothing here.)
+3. A glass highlight surrounds the match **Return** will press. Its name and position in the
+   results appear near the top of the display, moving to the bottom if the control is in the way.
+   The **arrow keys** move between the matches: to the nearest one that
+   way, and past the edge on to the menu bar commands. **Tab** and **⇧Tab** cycle through
+   all highlighted targets in order, including overlapping controls.
    **⌘⇧ + arrow keys** move the ring to the nearest clickable control in that direction (any
    button, link, field or row in the same window, web page or app). They work from a match, and
    also straight from the query bubble, before searching: then they start from the app's focused
@@ -57,11 +58,16 @@ Press any button on screen from the keyboard.
 Two modes need no search. Both cover the window you're working in, and in both, typing a letter
 starts a normal search, and a mouse click or a ⌘ shortcut closes Hawkeye.
 
-- **Triple tap ⌘**: every clickable element gets a thin outline. **Arrow keys** move the ring,
+- **Triple tap ⌘** shows clickable controls with dotted outlines. **Arrow keys** move the glass highlight,
   **Return** clicks, **Esc** closes. It stays open after a click and looks again at what changed,
   except after a text field or a pop-up menu, where the keys go to the app.
   - ↑/↓ at the edge of a page or list scroll it and carry on with what comes into view.
-  - The ring starts on the focused control, else nearest the mouse pointer.
+  - The highlight starts on the focused control, else nearest the mouse pointer.
+    Its white outline surrounds a glass rim tinted by the selected item. Tiny bubbles
+    drift outward as the highlight lands.
+  - Shared edges are trimmed to keep nearby controls distinct. This only changes the drawing.
+    Turn on **Reduce Motion** in macOS Accessibility settings to move the highlight instantly
+    and disable the bubbles.
 - **⌃⌘S**: every scrollable area is highlighted. **Arrow keys** choose one, **Return** locks onto
   it, and then the **arrow keys** scroll it (and so does the trackpad: the pointer moves in).
   Hold an arrow for half a second to start speeding up. Scrolling reaches 3× speed after two
@@ -97,7 +103,7 @@ With **Replace ⌘Tab** enabled, Hawkeye also replaces macOS's app switcher.
   window, **Esc** keeps the front one. A click, or typing anything else, closes the grid and goes
   to the app as usual. An app whose only window is minimized gets it back.
 - Once the app grid is open, **⇧Tab** still steps backward. Turning off **Replace ⌘Tab** in
-  the menu bar gives both shortcuts back to macOS.
+  Hawkeye’s **Settings** gives both shortcuts back to macOS.
 
 macOS's own ⌘Tab is turned off only while Hawkeye's runs (it needs Accessibility). It comes back
 whenever Hawkeye stops, even by Force Quit: a small watcher process (a second `Hawkeye` in
@@ -105,6 +111,40 @@ Activity Monitor) turns it back on. While secure input is on (a password field, 
 manager, Terminal's Secure Keyboard Entry), Hawkeye can't see keys, so macOS's ⌘Tab takes over
 until it's off. If ⌘Tab ever stays dead, run
 `/Applications/Hawkeye.app/Contents/MacOS/Hawkeye --restore-cmd-tab`.
+
+## Hawkeye menu
+
+Use **⌃⌘,** (Control–Command–Comma) to toggle the dark Liquid Glass panel once
+Accessibility is enabled. You can also click the scope icon or open Hawkeye again
+from Spotlight. Use the sidebar or **⌘1–4** for **App Access**, **Shortcuts**,
+**Mouse Time** and **Settings**. **Search Screen** starts a whole-screen search.
+Press **⌘F** to find an app, **↑** or **↓** to select it and **Return** to start
+its action. **Esc** clears the search first, then closes the panel.
+
+### App Access
+
+In **App Access**, search for **Spotify** and select its row. Save any work and choose
+**Relaunch and Check** (or **Open and Check** if the app is closed). Hawkeye asks the
+app to quit normally and waits up to 15 seconds. It never forces the app to quit.
+Relaunching a player can interrupt playback.
+
+Open **App Access** again to see the result. **CDP unverified** means Hawkeye found a
+Chromium framework. **CDP connected** means Hawkeye has mapped controls from a
+Chrome DevTools Protocol snapshot to the app’s focused window during this launch.
+**No controls verified** means the protocol answered but targeting hasn’t been
+verified yet. Bring the app forward and triple-tap **⌘** to navigate with the
+arrow keys, or choose **Retry**. A later scan can verify a slow-loading app.
+Hawkeye uses macOS Accessibility when a snapshot is empty or incomplete. Text
+search can also use OCR. Support varies by app and version.
+
+Hawkeye looks at running apps and the top level of both Applications folders. It
+remembers which app versions worked. A connection lasts for that launch. To stop
+using it, quit the app and open it normally. If Hawkeye restarts, use App Access
+again to reconnect. A small helper keeps the private pipe open until the app quits
+so quitting Hawkeye won't close the app. No debugging port is opened.
+
+Chrome opens a separate profile for CDP. For your regular Chrome profile or Dia,
+use the Page Reader extension below.
 
 ## Web pages: the Page Reader extension
 
@@ -134,7 +174,7 @@ open; nothing leaves the Mac.
 
 While Hawkeye runs, it counts the seconds you use the mouse or trackpad (moving, clicking,
 scrolling) against the seconds you use the keyboard or mouse at all. Today's share sits beside
-the menu bar icon (**Show Today's Mouse Share in the Menu Bar** turns it off), and the menu
+the menu bar icon (turn this off in **Mouse Time**), and the **Mouse Time** section
 shows today, the last 7 days and the total. A second counts once however many events fall in
 it, and time away from the computer doesn't count. Clicks and scrolls Hawkeye makes for you
 don't count as mouse use. Only the per-day counts are kept, in Hawkeye's preferences, saved
@@ -148,15 +188,15 @@ open /Applications/Hawkeye.app
 ```
 
 Hawkeye needs two permissions in System Settings → Privacy & Security. It doesn't ask at launch:
-it asks every time it is activated (double tap or hold of ⌘, triple tap, ⌃⌘S, ⌘⇧Tab, or Open
-Hawkeye in the menu) while either is missing, and opens only once both are on. It shows "Turn on
+it asks every time it is activated (double tap or hold of ⌘, triple tap, ⌃⌘S, ⌘⇧Tab, or
+**Search Screen**) while either is missing, and opens only once both are on. It shows "Turn on
 Hawkeye in Accessibility", raises the macOS prompt and opens the pane. Once Accessibility is on, it
 goes straight on to Screen Recording. Until Accessibility is granted, Hawkeye can't use an event
 tap, so it reads the ⌘ key state about 60 times a second instead, which needs no permission.
 - **Accessibility**, to see the keyboard and press controls. Hawkeye starts as soon as it's on.
 - **Screen & System Audio Recording**, for the OCR pass. macOS only applies this grant to a
-  fresh launch, so choose **Quit & Reopen** when macOS offers it, or **Relaunch Hawkeye** in the
-  menu bar icon. Until then Hawkeye keeps showing "Turn on Screen Recording, then relaunch".
+  fresh launch, so choose **Quit & Reopen** when macOS offers it, or **Relaunch Hawkeye** in
+  Hawkeye’s **Settings**. Until then Hawkeye keeps showing "Turn on Screen Recording, then relaunch".
 
 Both are granted once and survive restarts and rebuilds. macOS ties a grant to the app's
 signature, so `build.sh` signs with an Apple Development certificate (free, from Xcode → Settings
@@ -170,8 +210,6 @@ On Macs with Apple Intelligence, Siri's keyboard shortcut defaults to **Press Ei
 Key Twice**, which opens Siri together with Hawkeye. In System Settings → Apple Intelligence &
 Siri → Keyboard shortcut, pick **Press 🌐 S** or a custom shortcut. macOS 26 offers no "Off",
 and the left- and right-⌘ options still overlap with Hawkeye, which accepts either ⌘ key.
-
-The menu bar scope icon also has **Open Hawkeye**.
 
 Developer tools:
 
@@ -221,12 +259,10 @@ swift test                                  # double-tap detector, matching, OCR
   substring. The window list and AX hit tests are fresh for each search. A word on a button, link
   or row can resolve to the control, promoting an icon match to visible text. Scrolling, changing
   scope or mode, pressing a target and closing the overlay invalidate the OCR cache.
-- **⌘⇧ arrows** (`Nav` in `Search.swift`): on the first press the window is walked once more
-  for every visible control. The pick prefers controls in line with the current one (same row
-  for ←/→, same column for ↑/↓), then the nearest center.
-- **Arrows between matches** (`Nav.links`): the same pick, worked out for every match at once.
-  Position alone leaves some items unreachable in crowded layouts, so any that were skipped are
-  spliced in next to their nearest neighbour, and groups with no way out get one.
+- **Arrow navigation** (`Nav` in `Search.swift`) uses two diagonals through the current
+  center to define a 90° sector for each direction. The nearest center by Euclidean distance
+  wins inside that sector. A center exactly on a diagonal qualifies for both adjacent arrows.
+  **⌘⇧ arrows** use the same rule across all visible controls in the window.
 - **Clickable elements** (`Walker.controls`): known control roles and list rows, plus anything
   that says it can be pressed or opened (`AXPress`, `AXOpen`): chats in Messages, icons in
   Finder, web elements with a click handler. Page-sized ones are left out, as web apps often put
@@ -305,6 +341,9 @@ swift test                                  # double-tap detector, matching, OCR
 - ⌃⌘S is Show/Hide Sidebar in some apps (Finder, Mail, Notes, OrbStack, cmux). While Hawkeye
   runs it takes the shortcut; the View menu command still works.
 - Sliders and steppers aren't in the clickable elements: clicking their middle would change them.
+- The glass rim uses a local sample of the selected item, up to 96 pixels on its longest side.
+  Hawkeye excludes its own overlay and discards the sample after choosing a hue.
+  Neutral items and unavailable samples get a white rim.
 - Recognition runs locally. The OCR cache holds Vision candidates and pixel fingerprints in
   memory during search. Hawkeye does not write captures or recognized labels to disk or send
   them to a server.

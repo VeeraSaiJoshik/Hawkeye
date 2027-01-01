@@ -155,6 +155,52 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct NavTests {
+    @Test func glassTakesItsHueFromArtworkInsideANeutralRow() throws {
+        let context = try #require(CGContext(data: nil, width: 96, height: 16, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(gray: 0.5, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 96, height: 16))
+        let plain = try #require(context.makeImage())
+        #expect(ScreenText.dominantHue(in: plain) == nil)
+        context.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 3, y: 3, width: 10, height: 10))
+        let green = try #require(context.makeImage())
+        let hue = try #require(ScreenText.dominantHue(in: green))
+        #expect(abs(hue - 1.0 / 3) < 0.04)
+    }
+
+    @Test func reversingMidHopStartsAtTheVisibleFrameAndSettlesExactly() {
+        let row = CGRect(x: 20, y: 100, width: 360, height: 52)
+        let button = CGRect(x: 400, y: 106, width: 40, height: 40)
+        let hop = FocusHop(from: row, to: button, start: 1)
+        let now = hop.start + 0.4 * hop.duration
+        let visible = hop.frame(at: now)
+        #expect(visible.midY < row.midY && visible.midX > row.midX && visible.midX < button.midX)
+        let reverse = FocusHop(from: visible, to: row, start: now)
+        #expect(reverse.frame(at: now) == visible)
+        #expect(reverse.frame(at: now + 0.3) == row)
+        #expect(hop.frame(at: 2) == button)
+    }
+
+    @Test func touchingRowsAndNestedButtonsKeepSeparateOutlines() throws {
+        let row = CGRect(x: 10, y: 10, width: 200, height: 36)
+        let next = row.offsetBy(dx: 0, dy: row.height)
+        let rows = TargetOutline.layout([row, row, next], active: nil)
+        #expect(rows.count == 2)
+        let gap = try #require(rows.last?.box.minY) - rows[0].box.maxY
+        #expect(gap >= 4)
+
+        let button = CGRect(x: 182, y: 15, width: 28, height: 26)
+        let nested = TargetOutline.layout([row, button], active: nil)
+        let large = try #require(nested.last)
+        #expect(large.cutouts.contains { $0.contains(CGPoint(x: large.box.maxX, y: button.midY)) })
+        let glass = button.insetBy(dx: -6, dy: -5)
+        let inactive = TargetOutline.layout([row, button], active: glass)
+        #expect(inactive.count == 1)
+        #expect(inactive[0].cutouts.contains { $0.contains(glass) })
+    }
+
     @Test func aNarrowWindowEdgeIsSelectableUntilFullyCovered() {
         let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let left = CGRect(x: 0, y: 0, width: 500, height: 800)
@@ -184,40 +230,51 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Nav.pick(from: middle, .up, among: grid) == 1)
     }
 
-    @Test func lineBeatsNearnessAndEdgesStop() {
-        // A far button in the same row wins over a near one just below it.
-        let row = [CGRect(x: 400, y: 0, width: 40, height: 20), CGRect(x: 50, y: 30, width: 40, height: 20)]
-        #expect(Nav.pick(from: CGRect(x: 0, y: 0, width: 40, height: 20), .right, among: row) == 0)
-        // Nothing in line: the nearest one that way still counts.
-        #expect(Nav.pick(from: grid[0], .right, among: [grid[4]]) == 0)
-        // Nothing that way at all, and the row wrapped around the button is not a neighbour.
-        #expect(Nav.pick(from: grid[2], .right, among: grid) == nil)
-        #expect(Nav.pick(from: grid[0], .down, among: [CGRect(x: -10, y: -10, width: 300, height: 40)]) == nil)
-    }
-
-    @Test func arrowsReachEveryItemFromEveryOther() {
-        var seed: UInt64 = 7
-        func random(_ range: ClosedRange<Int>) -> Int {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return range.lowerBound + Int((seed >> 33) % UInt64(range.count))
-        }
-        for round in 0..<60 {
-            // Crowded, overlapping and nested boxes, where position alone skips some.
-            let frames = (0..<(2 + round)).map { _ in
-                CGRect(x: random(0...1300), y: random(0...850), width: random(20...300), height: random(14...120))
-            }
-            let links = Nav.links(frames)
-            for start in frames.indices {
-                var seen: Set<Int> = [start], stack = [start]
-                while let i = stack.popLast() {
-                    for j in links[i].compactMap({ $0 }) where seen.insert(j).inserted { stack.append(j) }
+    @Test func directionsFilterBeforeComparingEuclideanDistance() {
+        let origin = CGRect(x: 0, y: 0, width: 20, height: 20)
+        for direction in Nav.Direction.allCases {
+            func item(_ forward: CGFloat, _ sideways: CGFloat) -> CGRect {
+                switch direction {
+                case .right: return origin.offsetBy(dx: forward, dy: sideways)
+                case .left: return origin.offsetBy(dx: -forward, dy: sideways)
+                case .up: return origin.offsetBy(dx: sideways, dy: -forward)
+                case .down: return origin.offsetBy(dx: sideways, dy: forward)
                 }
-                #expect(seen.count == frames.count)
             }
+            let choices = [origin, item(300, 0), item(20, 21), item(50, 48), item(60, -25)]
+            // The last center is 65 points away. The one 50 points ahead is farther,
+            // and the close one at (20, 21) is outside the sector.
+            #expect(Nav.pick(from: origin, direction, among: choices) == 4)
+            #expect(Nav.links(choices)[0][direction.rawValue] == 4)
+            #expect(Nav.pick(from: origin, direction, among: [item(30, -30)]) == 0)
+            #expect(Nav.pick(from: origin, direction, among: [item(20, -21), item(-30, 0)]) == nil)
+            #expect(Nav.pick(from: origin, direction, among: [item(40, 30), item(50, 0)]) == 1)
         }
-        // A plain grid keeps its obvious moves.
+        #expect(Nav.pick(from: grid[0], .down, among: [CGRect(x: -10, y: -10, width: 300, height: 40)]) == nil)
         #expect(Nav.links(grid)[4] == [1, 7, 3, 5])
         #expect(Nav.links(grid)[0] == [nil, 3, nil, 1])
+    }
+
+    @MainActor @Test func tabReachesCoincidentControlsWithoutChangingArrowDirections() throws {
+        let controller = Controller()
+        controller.tap.capturing = true
+        let model = controller.model
+        let items = [grid[0], grid[0], grid[1]].map {
+            Target(element: nil, window: nil, pid: 1, appName: "Test", label: "", role: "AXButton",
+                   frame: $0, rank: 0, quality: 0)
+        }
+        model.mode = .click
+        model.show(items, selecting: 0)
+        model.phase = .targeting
+        #expect(model.neighbour(.left) == nil)
+        #expect(model.neighbour(.right) == 2)
+        let tab = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: true))
+        for (shift, expected) in [(false, 1), (false, 2), (false, 0), (true, 2)] {
+            tab.flags = shift ? [.maskShift] : []
+            #expect(controller.tap.receive(.keyDown, tab) == nil)
+            #expect(controller.tap.receive(.keyUp, tab) == nil)
+            #expect(model.selected == expected)
+        }
     }
 }
 
@@ -367,7 +424,7 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(commands == [.move(.right), .submit])
     }
 
-    @Test func controlCommandArrowsFocusWindowsButLeaveThePickerAndOtherArrowsAlone() throws {
+    @MainActor @Test func controlCommandArrowsFocusWindowsButLeaveThePickerAndOtherArrowsAlone() throws {
         let tap = KeyTap()
         var focus: [Nav.Direction] = []
         var commands: [KeyCommand] = []
@@ -391,7 +448,23 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(commands == [.cancel, .move(.right)])
     }
 
-    @Test func holdingControlCommandPeeksUntilReleasedOrUsedForAnotherShortcut() throws {
+    @MainActor @Test func menuShortcutTogglesOnceAndLeavesCommandCommaToTheApp() throws {
+        let tap = KeyTap()
+        var toggles = 0
+        tap.onMenu = { toggles += 1 }
+        let comma = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 43, keyDown: true))
+        comma.flags = [.maskCommand]
+        #expect(tap.receive(.keyDown, comma) != nil)
+        #expect(tap.receive(.keyUp, comma) != nil)
+        comma.flags = [.maskCommand, .maskControl]
+        #expect(tap.receive(.keyDown, comma) == nil)
+        comma.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        #expect(tap.receive(.keyDown, comma) == nil)
+        #expect(tap.receive(.keyUp, comma) == nil)
+        #expect(toggles == 1)
+    }
+
+    @MainActor @Test func holdingControlCommandPeeksUntilReleasedOrUsedForAnotherShortcut() throws {
         let tap = KeyTap()
         var peeks: [KeyTap.Peek] = []
         tap.onPeek = { peeks.append($0) }
@@ -458,6 +531,33 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct PageReaderTests {
+    @Test func emptyOrPartialDocumentsLeaveMissingTargetsToAccessibility() {
+        let geometry = PageGeometry(area: CGRect(x: 0, y: 0, width: 600, height: 400), scale: 1)
+        let window = AXUIElementCreateApplication(1)
+        func read(_ reply: [String: Any]) -> PageRead {
+            Pages.build(reply, geometry, query: nil, pid: 1, window: window, appName: "Player", rank: 0)
+        }
+        let point = CGPoint(x: 40, y: 40)
+        #expect(!read([:]).covers(point))
+        let scrollOnly = read(["areas": [["id": 1, "frame": ["x": 0, "y": 0, "w": 600, "h": 400]]]])
+        #expect(scrollOnly.covers(point, scrolling: true))
+        #expect(!scrollOnly.covers(point))
+        let partial = read(["partial": true, "items": [["id": 2, "shown": ["x": 10, "y": 10, "w": 80, "h": 60]]]])
+        #expect(partial.covers(point))
+        #expect(!partial.covers(CGPoint(x: 300, y: 200)))
+        #expect(!partial.replacesAX())
+    }
+
+    @Test func desktopReaderRequiresMatchingWindowAndContentSize() {
+        let outer = ["x": 200, "y": 80, "w": 1200, "h": 830]
+        let window = CGRect(x: 200, y: 80, width: 1200, height: 830)
+        let content = CGSize(width: 1200, height: 800)
+        let page = PageGeometry.desktop(viewport: content, outer: outer, window: window)
+        #expect(page?.area == CGRect(x: 200, y: 110, width: 1200, height: 800))
+        #expect(PageGeometry.desktop(viewport: content, outer: outer, window: window.offsetBy(dx: 50, dy: 0)) == nil)
+        #expect(PageGeometry.desktop(viewport: CGSize(width: 400, height: 100), outer: outer, window: window) == nil)
+    }
+
     // A page in a viewport 1000×600 CSS px, zoomed to 125%: 1250×750 points on screen.
     let zoomed = CGRect(x: 300, y: 120, width: 1250, height: 750)
 

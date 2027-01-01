@@ -12,7 +12,7 @@ enum KeyCommand: Equatable {
     case type(String), backspace, clear, submit, cancel, arrow(Nav.Direction), scrolled
     case move(Nav.Direction, heldFor: TimeInterval = 0)
     case appArrow(Nav.Direction)
-    case area(Int), escape, widen
+    case area(Int), cycle(Int), escape, widen
 }
 
 /// Keys for Hawkeye's ⌘Tab switcher. `start`: ⌘Tab. `step`: Tab or ⇧Tab
@@ -37,6 +37,7 @@ final class KeyTap {
     static let marker: Int64 = 0x4841_574B
 
     var onActivate: (Search.Scope) -> Void = { _ in }
+    var onMenu: () -> Void = {}
     var onCommand: (KeyCommand) -> Void = { _ in }
     /// ⌃⌘S (scrollable areas) or a triple tap of ⌘ (clickable elements), whether or not Hawkeye is
     /// open. The triple tap's first two taps have already opened it.
@@ -183,11 +184,14 @@ final class KeyTap {
         }
         if !down && eaten.remove(code) != nil { return nil }
         if down && controlCommand && Self.focusDirection(code, event) == nil { onPeek(.other) }
-        if down && switching != .apps && Self.isScrollShortcut(event) {
+        // Match the typed key so both shortcuts follow the current keyboard layout.
+        if down, switching != .apps, Self.isControlCommand(event.flags),
+           let key = NSEvent(cgEvent: event)?.charactersIgnoringModifiers?.lowercased(),
+           key == "s" || key == "," {
             eaten.insert(code)
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                 if switching == .windows { onSwitch(.cancel) }
-                onEnter(.scroll)
+                if key == "," { onMenu() } else { onEnter(.scroll) }
             }
             return nil
         }
@@ -212,13 +216,6 @@ final class KeyTap {
             }
         }
         return capturing ? capture(code, down: down, event: event) : pass
-    }
-
-    /// ⌃⌘S, by the letter the key types, so it follows the keyboard layout.
-    private static func isScrollShortcut(_ event: CGEvent) -> Bool {
-        guard event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]) == [.maskCommand, .maskControl]
-        else { return false }
-        return NSEvent(cgEvent: event)?.charactersIgnoringModifiers?.lowercased() == "s"
     }
 
     /// ⌃⌘ + an arrow key. Arrow events also carry the numeric-pad and fn flags, so only these four count.
@@ -308,6 +305,11 @@ final class KeyTap {
             }
             onCommand(.cancel) // let ⌘-shortcuts through and step aside
             return Unmanaged.passUnretained(event)
+        }
+        if code == 48, !option, !event.flags.contains(.maskControl) {
+            eaten.insert(code)
+            onCommand(.cycle(shift ? -1 : 1))
+            return nil
         }
         if option, code == 123 || code == 124 {
             eaten.insert(code)

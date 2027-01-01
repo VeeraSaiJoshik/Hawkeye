@@ -82,6 +82,7 @@ final class Peek {
 private struct PeekOverlay: View {
     let model: PeekModel
     let screen: CGRect
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func local(_ rect: CGRect) -> CGRect {
         CGRect(x: rect.minX - screen.minX, y: screen.maxY - rect.maxY, width: rect.width, height: rect.height)
@@ -91,16 +92,11 @@ private struct PeekOverlay: View {
         let active = model.windows.first { $0.id == model.active }
         ZStack(alignment: .topLeading) {
             Color.clear
-            // Overlapping windows should not accumulate opaque fills.
-            Frames(rects: model.windows.filter { $0.id != model.active }.map { local($0.rect).insetBy(dx: 4, dy: 4) })
-            if let active {
+            Marks(rects: model.windows.filter { $0.id != model.active }.map { local($0.rect) },
+                  active: active.map { local($0.rect).insetBy(dx: 3, dy: 3) })
+            if let active, active.rect.intersects(screen) {
                 let rect = local(active.rect).insetBy(dx: 3, dy: 3)
-                Highlight(rect: rect, pressing: false)
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.cyan, lineWidth: 3)
-                    .shadow(color: .cyan.opacity(0.9), radius: 10)
-                    .frame(width: rect.width, height: rect.height)
-                    .position(x: rect.midX, y: rect.midY)
+                Highlight(rect: rect, sample: active.target.exposed ?? active.target.frame, pressing: false)
             }
             ForEach(model.windows) { shown in
                 if let anchor = shown.windowAnchor, screen.contains(anchor) {
@@ -116,23 +112,8 @@ private struct PeekOverlay: View {
         }
         .frame(width: screen.width, height: screen.height)
         .environment(\.colorScheme, .dark)
-        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.active)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: model.active)
         .animation(.easeInOut(duration: 0.45), value: model.shakes)
-    }
-}
-
-/// The other windows: a clear outline that reads on light and dark windows alike.
-private struct Frames: View {
-    let rects: [CGRect]
-
-    var body: some View {
-        Canvas { context, _ in
-            for rect in rects {
-                let path = Path(roundedRect: rect, cornerRadius: 10, style: .continuous)
-                context.stroke(path, with: .color(.black.opacity(0.5)), lineWidth: 5)
-                context.stroke(path, with: .color(.white.opacity(0.85)), lineWidth: 2)
-            }
-        }
     }
 }
 
