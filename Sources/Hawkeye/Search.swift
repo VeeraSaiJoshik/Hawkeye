@@ -210,16 +210,15 @@ enum Nav {
             case .up:    (forward, offset) = (-dy, abs(dx))
             }
             guard forward > 0 else { continue }
-            // Sparse search results can be far off-axis. Before jumping to a menu,
-            // consider centers beyond the requested edge, excluding same-column
-            // or same-row controls whose centers are only slightly misaligned.
-            if offset > forward {
-                guard searchBeyondSector, best == nil, forward > edge else { continue }
-                let distance = hypot(dx, dy)
+            // Keep the sector boundaries geometric. Discount the perpendicular
+            // component only when comparing distances within either group.
+            let outside = offset > forward
+            if outside && !(searchBeyondSector && best == nil && forward > edge) { continue }
+            let distance = hypot(forward, 0.8 * offset)
+            if outside {
                 if distance < (fallback?.distance ?? .infinity) { fallback = (index, distance) }
                 continue
             }
-            let distance = hypot(dx, dy)
             if distance < nearest || (distance == nearest && offset < bestOffset) {
                 best = index
                 nearest = distance

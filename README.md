@@ -264,8 +264,9 @@ swift test                                  # double-tap detector, matching, OCR
   or row can resolve to the control, promoting an icon match to visible text. Scrolling, changing
   scope or mode, pressing a target and closing the overlay invalidate the OCR cache.
 - **Arrow navigation** (`Nav` in `Search.swift`) uses two diagonals through the current
-  center to define a 90° sector for each direction. The nearest center by Euclidean distance
-  wins inside that sector. A center exactly on a diagonal qualifies for both adjacent arrows.
+  center to define a 90° sector for each direction. A center exactly on a diagonal qualifies
+  for both adjacent arrows. Hawkeye ranks eligible centers by Euclidean distance after
+  multiplying the perpendicular distance by 0.8 (vertical for ←/→, horizontal for ↑/↓).
   When the sector is empty, search checks for the nearest match whose center lies beyond
   the selected control’s edge in that direction before moving to a menu command.
   **⌘⇧ arrows** use the original sector across all visible controls in the window.

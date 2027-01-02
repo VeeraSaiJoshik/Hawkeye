@@ -230,7 +230,7 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Nav.pick(from: middle, .up, among: grid) == 1)
     }
 
-    @Test func directionsFilterBeforeComparingEuclideanDistance() {
+    @Test func directionsFilterBeforeDiscountingThePerpendicularDistance() {
         let origin = CGRect(x: 0, y: 0, width: 20, height: 20)
         for direction in Nav.Direction.allCases {
             func item(_ forward: CGFloat, _ sideways: CGFloat) -> CGRect {
@@ -242,13 +242,15 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
                 }
             }
             let choices = [origin, item(300, 0), item(20, 21), item(50, 48), item(60, -25)]
-            // The last center is 65 points away. The one 50 points ahead is farther,
-            // and the close one at (20, 21) is outside the sector.
-            #expect(Nav.pick(from: origin, direction, among: choices) == 4)
-            #expect(Nav.links(choices)[0][direction.rawValue] == 4)
+            // The 0.8 weight puts (50, 48) just ahead of (60, -25), while the
+            // closer (20, 21) is still outside the original sector.
+            #expect(Nav.pick(from: origin, direction, among: choices) == 3)
+            #expect(Nav.links(choices)[0][direction.rawValue] == 3)
             #expect(Nav.pick(from: origin, direction, among: [item(30, -30)]) == 0)
             #expect(Nav.pick(from: origin, direction, among: [item(20, -21), item(-30, 0)]) == nil)
-            #expect(Nav.pick(from: origin, direction, among: [item(40, 30), item(50, 0)]) == 1)
+            #expect(Nav.pick(from: origin, direction, among: [item(40, 37.5), item(50, 0)]) == 1)
+            #expect(Nav.pick(from: origin, direction, among: [item(30, 100), item(70, 74)],
+                             searchBeyondSector: true) == 0)
         }
         #expect(Nav.pick(from: grid[0], .down, among: [CGRect(x: -10, y: -10, width: 300, height: 40)]) == nil)
         #expect(Nav.links(grid)[4] == [1, 7, 3, 5])
