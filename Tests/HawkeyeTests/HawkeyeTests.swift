@@ -257,7 +257,22 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Nav.links(grid)[0] == [nil, 3, nil, 1])
     }
 
-    @MainActor @Test func leftReachesAnOpenChatsCloseButtonBeforeTheMenuBar() {
+    @Test func blockedArrowsStretchTheLeadingRimThenReturnToTheButton() {
+        let button = CGRect(x: 80, y: 110, width: 36, height: 32)
+        for direction in Nav.Direction.allCases {
+            let bump = EdgeBump(direction: direction)
+            let pulled = bump.frame(button, at: bump.start + 0.08)
+            switch direction {
+            case .right: #expect(abs(pulled.minX - button.minX) < 0.001 && pulled.maxX > button.maxX)
+            case .left:  #expect(abs(pulled.maxX - button.maxX) < 0.001 && pulled.minX < button.minX)
+            case .down:  #expect(abs(pulled.minY - button.minY) < 0.001 && pulled.maxY > button.maxY)
+            case .up:    #expect(abs(pulled.maxY - button.maxY) < 0.001 && pulled.minY < button.minY)
+            }
+            #expect(bump.frame(button, at: bump.start + 0.3) == button)
+        }
+    }
+
+    @MainActor @Test func arrowsStayOnChatButtonsAtTheEdgeAndTabReachesTheMenuBar() {
         let controller = Controller()
         let model = controller.model
         func close(_ x: CGFloat, _ y: CGFloat, kind: Target.Kind = .control) -> Target {
@@ -267,11 +282,17 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         // Two minimized chats along the bottom, one open chat with its close button above-left.
         model.show([close(323, 153), close(415, 411), close(508, 411), close(46, 7, kind: .menu)], selecting: 2)
         model.phase = .targeting
+        controller.handle(.move(.right))
+        #expect(model.selected == 2)
+        #expect(model.edgeBump?.direction == .right)
         controller.handle(.move(.left))
         #expect(model.selected == 1)
         controller.handle(.move(.left))
         #expect(model.selected == 0)
         controller.handle(.move(.left))
+        #expect(model.selected == 0)
+        #expect(model.edgeBump?.direction == .left)
+        controller.handle(.cycle(-1))
         #expect(model.selected == 3)
     }
 

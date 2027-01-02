@@ -200,7 +200,7 @@ final class Controller {
             guard let self else { return }
             if self.windowPeek.wanted { self.windowPeek.show(map) }
             guard let target = map.next(direction) else {
-                self.windowPeek.bump()
+                self.windowPeek.bump(direction)
                 return self.focusNext() // nothing that way
             }
             // Off the main thread: bringing an app forward waits on the main queue.
@@ -373,7 +373,9 @@ final class Controller {
     /// or list (or there is none): scroll it half a page first, and go on to what comes into view.
     /// If it was already at its end, go to `next`.
     private func reach(_ direction: Nav.Direction, else next: Int?) {
-        guard let current = model.current?.target, current.element != nil || current.pageID != nil else { return }
+        guard let current = model.current?.target, current.element != nil || current.pageID != nil else {
+            return select(next, toward: direction)
+        }
         reaching = true
         let saved = CGEvent(source: nil)?.location
         let distance = (current.scroller?.height ?? 800) / 2 * (direction == .down ? -1 : 1)
@@ -395,10 +397,10 @@ final class Controller {
                 }
                 guard self.collecting == token, self.model.mode == .click, self.model.phase == .targeting else { return }
                 if let frame, abs(frame.minY - current.frame.minY) < 2 {
-                    if let next { self.model.select(next) } else { self.model.shakes += 1 }
+                    self.select(next, toward: direction)
                     return
                 }
-                guard !items.isEmpty else { return }
+                guard !items.isEmpty else { return self.select(nil, toward: direction) }
                 // A list may recycle a row that scrolled out: then go by how far it scrolled.
                 let from = frame ?? current.frame.offsetBy(dx: 0, dy: distance)
                 self.model.show(items, selecting: Nav.pick(from: from, direction, among: items.map(\.frame))
@@ -673,32 +675,29 @@ final class Controller {
         }
     }
 
-    /// A plain arrow key: the nearest highlighted match that way. Menu commands have no place of
-    /// their own on screen: they follow past the edge of the matches, one after the other, and
-    /// lead back to the best match. On a scrollable area, scroll it.
+    private func select(_ index: Int?, toward direction: Nav.Direction) {
+        if let index { model.select(index) }
+        else { model.edgeBump = EdgeBump(direction: direction) }
+    }
+
+    /// Keep arrows spatial. Tab can still reach commands with no position of their own.
     private func move(_ direction: Nav.Direction, heldFor: TimeInterval = 0) {
         guard model.phase == .targeting, let current = model.current else { return }
         if selectedArea != nil { return scroll(direction, heldFor: heldFor) }
-        if model.mode == .click {
-            guard !reaching else { return }
-            let next = model.neighbour(direction)
+        if model.mode == .click && reaching { return }
+        if current.target.kind == .menu {
+            let index = model.selected + (direction == .down || direction == .right ? 1 : -1)
+            return select(model.targets.indices.contains(index) ? index : nil, toward: direction)
+        }
+        let next = model.neighbour(direction)
+        if model.mode == .click && (direction == .up || direction == .down) {
             let leaves = next.map { i in
                 let frame = model.targets[i].target.frame
                 return current.target.scroller.map { !$0.contains(CGPoint(x: frame.midX, y: frame.midY)) } ?? false
             } ?? true
-            if leaves && (direction == .up || direction == .down) { return reach(direction, else: next) }
-            if let next { model.select(next) } else { model.shakes += 1 }
-            return
+            if leaves { return reach(direction, else: next) }
         }
-        if current.target.kind == .menu {
-            model.move(direction == .down || direction == .right ? 1 : -1) // menus sort last, so this wraps to the best match
-        } else if let i = model.neighbour(direction) ?? model.targets.firstIndex(where: { $0.target.kind == .menu }) {
-            model.select(i)
-        } else if model.focus != nil {
-            model.move(1) // back to the match the ⌘⇧ arrows started from
-        } else {
-            model.shakes += 1 // nothing further that way
-        }
+        select(next, toward: direction)
     }
 
     /// ⌘⇧ + arrow: move the ring to the nearest control that way, in the same window. With
@@ -709,8 +708,7 @@ final class Controller {
         guard model.phase == .typing || model.phase == .targeting else { return }
         if model.phase == .targeting, let from = model.current?.target {
             guard from.kind != .menu, let window = from.window else {
-                model.move(direction == .down || direction == .right ? 1 : -1)
-                return
+                return move(direction)
             }
             // From a scrollable area, start at its edge, so the arrows move to the controls inside it.
             let start = from.kind == .scroll ? Self.corner(of: from.frame, for: direction) : from.frame
@@ -875,7 +873,8 @@ final class Controller {
 
     private func land(_ direction: Nav.Direction, from: CGRect) {
         guard let i = Nav.pick(from: from, direction, among: navItems.map(\.frame)) else {
-            model.shakes += 1 // nothing further that way
+            if model.current != nil { model.edgeBump = EdgeBump(direction: direction) }
+            else { model.shakes += 1 }
             return
         }
         model.land(on: navItems[i])

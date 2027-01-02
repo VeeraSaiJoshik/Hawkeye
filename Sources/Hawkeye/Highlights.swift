@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Only the drawing is trimmed. Every original target remains available to the
-/// arrow keys, including several commands that share the same menu-bar title.
+/// Only the drawing is trimmed. Tab still reaches every original target,
+/// including several commands that share the same menu-bar title.
 struct TargetOutline {
     let box: CGRect
     let cutouts: [CGRect]
@@ -100,19 +100,44 @@ struct FocusHop {
     }
 }
 
+/// Stretch the leading rim while the opposite edge stays attached to the target.
+struct EdgeBump: Equatable {
+    let direction: Nav.Direction
+    let start = ProcessInfo.processInfo.systemUptime
+    static let duration: TimeInterval = 0.26
+
+    func frame(_ rect: CGRect, at time: TimeInterval) -> CGRect {
+        let t = (time - start) / Self.duration
+        guard t > 0, t < 1 else { return rect }
+        // A quick pull, followed by a longer, softer return.
+        let phase = t < 0.3 ? t / 0.3 : (1 - t) / 0.7
+        let pull = phase * phase * (3 - 2 * phase)
+        let horizontal = direction == .left || direction == .right
+        let length = horizontal ? rect.width : rect.height
+        let stretch = min(12, length * 0.24) * pull
+        let squeeze = min(2, (horizontal ? rect.height : rect.width) * 0.045) * pull
+        let shift = direction == .left || direction == .up ? -stretch / 2 : stretch / 2
+        return horizontal
+            ? rect.insetBy(dx: -stretch / 2, dy: squeeze).offsetBy(dx: shift, dy: 0)
+            : rect.insetBy(dx: squeeze, dy: -stretch / 2).offsetBy(dx: 0, dy: shift)
+    }
+}
+
 struct Highlight: View {
     let rect: CGRect
     /// Target bounds in global screen coordinates, before adding the rim.
     let sample: CGRect
     let pressing: Bool
+    let edgeBump: EdgeBump?
     @State private var hop: FocusHop?
+    @State private var bump: EdgeBump?
     @State private var tint = Color.white
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: hop == nil || reduceMotion)) { _ in
-            let frame = reduceMotion ? rect : hop?.frame(at: ProcessInfo.processInfo.systemUptime) ?? rect
-            SelectionGlass(pressing: pressing, tint: tint)
+        TimelineView(.animation(paused: (hop == nil && bump == nil) || reduceMotion)) { _ in
+            let frame = visibleFrame(at: ProcessInfo.processInfo.systemUptime, resting: rect)
+            SelectionGlass(pressing: pressing || (reduceMotion && bump != nil), tint: tint)
                 .overlay {
                     if !reduceMotion && !pressing {
                         Fizz(tint: tint).id(sample)
@@ -131,16 +156,32 @@ struct Highlight: View {
                 tint = hue.map { Color(hue: $0, saturation: 0.72, brightness: 1) } ?? .white
             }
         }
+        .onChange(of: edgeBump) { _, hit in
+            // Let the rim settle even when the OS is repeating the held arrow.
+            if bump?.direction != hit?.direction { bump = hit }
+        }
+        .task(id: bump?.start) {
+            guard bump != nil else { return }
+            try? await Task.sleep(for: .seconds(EdgeBump.duration))
+            if !Task.isCancelled { bump = nil }
+        }
         .onChange(of: rect) { old, new in
+            defer { bump = nil }
             guard !reduceMotion else { hop = nil; return }
             let now = ProcessInfo.processInfo.systemUptime
-            hop = FocusHop(from: hop?.frame(at: now) ?? old, to: new, start: now)
+            hop = FocusHop(from: visibleFrame(at: now, resting: old), to: new, start: now)
         }
         .task(id: hop?.start) {
             guard let hop else { return }
             try? await Task.sleep(for: .seconds(hop.duration))
             if !Task.isCancelled { self.hop = nil }
         }
+    }
+
+    private func visibleFrame(at time: TimeInterval, resting: CGRect) -> CGRect {
+        guard !reduceMotion else { return resting }
+        let frame = hop?.frame(at: time) ?? resting
+        return bump?.frame(frame, at: time) ?? frame
     }
 }
 

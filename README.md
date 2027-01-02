@@ -13,13 +13,15 @@ Press any button on screen from the keyboard.
 2. **Type a word** and press **Return**, e.g. `save`.
 3. A glass highlight surrounds the match **Return** will press. Its name and position in the
    results appear near the top of the display, moving to the bottom if the control is in the way.
-   The **arrow keys** move between the matches: to the nearest one that
-   way, and past the edge on to the menu bar commands. **Tab** and **⇧Tab** cycle through
-   all highlighted targets in order, including overlapping controls.
+   The **arrow keys** move to the nearest match in that direction. At an edge the glass
+   stretches toward the arrow and springs back, keeping the same selection.
+   **Tab** and **⇧Tab** cycle through all results, including overlapping controls and
+   menu bar commands.
    **⌘⇧ + arrow keys** move the ring to the nearest clickable control in that direction (any
    button, link, field or row in the same window, web page or app). They work from a match, and
    also straight from the query bubble, before searching: then they start from the app's focused
-   control, else the mouse pointer, else the window's corner. A plain arrow returns to the matches.
+   control, else the mouse pointer, else the window's corner. Use a plain arrow to move to a
+   match in that direction, or **Tab** to return to the matches.
 
    **Scroll with an arrow** while the search bubble is open and nothing is highlighted.
    The first press goes to the app. If Hawkeye sees one area scroll that way, it highlights
@@ -268,7 +270,7 @@ swift test                                  # double-tap detector, matching, OCR
   for both adjacent arrows. Hawkeye ranks eligible centers by Euclidean distance after
   multiplying the perpendicular distance by 0.8 (vertical for ←/→, horizontal for ↑/↓).
   When the sector is empty, search checks for the nearest match whose center lies beyond
-  the selected control’s edge in that direction before moving to a menu command.
+  the selected control’s edge in that direction. With no such match, the selection stays put.
   **⌘⇧ arrows** use the original sector across all visible controls in the window.
 - **Clickable elements** (`Walker.controls`): known control roles and list rows, plus anything
   that says it can be pressed or opened (`AXPress`, `AXOpen`): chats in Messages, icons in

@@ -65,9 +65,10 @@ final class Model {
     var message: String?
     var targets: [Shown] = []
     var selected = 0
-    /// A control reached with ⌘⇧ + arrow keys. It need not be a match; a plain arrow returns to them.
+    /// A control reached with ⌘⇧ + arrow keys. It need not be a match.
     var focus: Shown?
     var shakes = 0
+    var edgeBump: EdgeBump?
     /// Set once an arrow key moves the selection; until then, a better match arriving takes the lead.
     private var moved = false
     private var nextID = 0
@@ -137,6 +138,7 @@ final class Model {
     }
 
     func clearResults() {
+        edgeBump = nil
         targets = []
         selected = 0
         focus = nil
@@ -331,7 +333,7 @@ struct ScreenOverlay: View {
             if let box = model.highlight, let current = model.current {
                 if box.intersects(screen) {
                     Highlight(rect: local(box), sample: current.target.exposed ?? current.target.frame,
-                              pressing: model.phase == .pressing)
+                              pressing: model.phase == .pressing, edgeBump: model.edgeBump)
                         .transition(.opacity)
                 }
                 let anchor = current.windowAnchor ?? CGPoint(x: current.rect.midX, y: current.rect.midY)

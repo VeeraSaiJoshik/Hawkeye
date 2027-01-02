@@ -11,8 +11,7 @@ final class PeekModel {
     var active: Int?
     /// The windows one press reaches from the active one, by `id`.
     var arrows: [Int: [Nav.Direction]] = [:]
-    /// Bumped when an arrow leads nowhere, to shake the active window's label.
-    var shakes = 0
+    var edgeBump: EdgeBump?
 }
 
 /// While ⌃⌘ is held: outlines every visible window that ⌃⌘ + arrow can switch to, rings the
@@ -37,7 +36,7 @@ final class Peek {
         if panels.isEmpty { open() }
     }
 
-    func bump() { model.shakes += 1 }
+    func bump(_ direction: Nav.Direction) { model.edgeBump = EdgeBump(direction: direction) }
 
     func hide() {
         wanted = false
@@ -96,14 +95,14 @@ private struct PeekOverlay: View {
                   active: active.map { local($0.rect).insetBy(dx: 3, dy: 3) })
             if let active, active.rect.intersects(screen) {
                 let rect = local(active.rect).insetBy(dx: 3, dy: 3)
-                Highlight(rect: rect, sample: active.target.exposed ?? active.target.frame, pressing: false)
+                Highlight(rect: rect, sample: active.target.exposed ?? active.target.frame,
+                          pressing: false, edgeBump: model.edgeBump)
             }
             ForEach(model.windows) { shown in
                 if let anchor = shown.windowAnchor, screen.contains(anchor) {
                     let isActive = shown.id == model.active
                     PeekChip(shown: shown, active: isActive, arrows: model.arrows[shown.id] ?? [])
                         .fixedSize()
-                        .modifier(Shake(amount: isActive ? CGFloat(model.shakes) : 0))
                         .position(x: min(max(anchor.x - screen.minX, 180), screen.width - 180),
                                   y: min(max(screen.maxY - anchor.y, 40), screen.height - 40))
                         .zIndex(isActive ? 1 : 0)
@@ -113,7 +112,6 @@ private struct PeekOverlay: View {
         .frame(width: screen.width, height: screen.height)
         .environment(\.colorScheme, .dark)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: model.active)
-        .animation(.easeInOut(duration: 0.45), value: model.shakes)
     }
 }
 
