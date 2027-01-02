@@ -225,24 +225,18 @@ final class Model {
         selected = index
     }
 
-    private func returnIndex(_ direction: Nav.Direction) -> Int? {
-        guard let lastStep, lastStep.to == current?.id, lastStep.direction.opposite == direction else { return nil }
-        return targets.firstIndex { $0.id == lastStep.from }
-    }
-
     /// Both the overlay and keyboard use this destination, including a reverse move.
     func neighbour(_ direction: Nav.Direction) -> Int? {
         guard let current else { return nil }
-        if let index = returnIndex(direction) { return index }
-        if current.target.kind == .menu {
-            let index = selected + (direction == .down || direction == .right ? 1 : -1)
-            return targets.indices.contains(index) ? index : nil
+        let from = current.target.exposed ?? current.target.frame
+        if let lastStep, lastStep.to == current.id, lastStep.direction.opposite == direction,
+           let index = targets.firstIndex(where: { $0.id == lastStep.from }),
+           Nav.distances(from: from, direction, to: targets[index].target.exposed ?? targets[index].target.frame) != nil {
+            return index
         }
-        let placed = targets.indices.filter { targets[$0].target.kind != .menu }
+        let placed = targets.indices.filter { current.target.kind == .menu || targets[$0].target.kind != .menu }
         let frames = placed.map { targets[$0].target.exposed ?? targets[$0].target.frame }
-        return Nav.pick(from: current.target.exposed ?? current.target.frame, direction, among: frames,
-                        searchBeyondSector: mode == .search)
-            .map { placed[$0] }
+        return Nav.pick(from: from, direction, among: frames).map { placed[$0] }
     }
 
     var arrowPreviews: [Nav.Direction: Shown] {

@@ -244,6 +244,28 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Nav.pick(from: transpose(options), .left, among: [filter, tab].map(transpose)) == 1)
     }
 
+    @Test func arrowsRequireThirtyPercentOfTheDestinationBeyondTheEdge() {
+        let source = CGRect(x: 0, y: 0, width: 100, height: 100)
+        for direction in Nav.Direction.allCases {
+            func candidate(beyond: CGFloat, length: CGFloat = 50, offset: CGFloat = 0) -> CGRect {
+                let start = direction == .left || direction == .up ? -beyond : 100 + beyond - length
+                if direction == .left || direction == .right {
+                    return CGRect(x: start, y: 40 + offset, width: length, height: 20)
+                }
+                return CGRect(x: 40 + offset, y: start, width: 20, height: length)
+            }
+            let almost = candidate(beyond: 14.99)
+            let exact = candidate(beyond: 15)
+            #expect(Nav.pick(from: source, direction, among: [almost]) == nil)
+            #expect(Nav.pick(from: source, direction, among: [almost, exact]) == 1)
+            // Both source edges are covered on the movement axis, even though
+            // the destination is in a different row or column.
+            let spanning = candidate(beyond: 160, length: 270, offset: 65)
+            let sharedEdge = candidate(beyond: 160, length: 260, offset: 65)
+            #expect(Nav.pick(from: source, direction, among: [spanning, sharedEdge]) == nil)
+        }
+    }
+
     @Test func directionsFilterBeforeDiscountingThePerpendicularDistance() {
         let origin = CGRect(x: 0, y: 0, width: 20, height: 20)
         for direction in Nav.Direction.allCases {
@@ -263,14 +285,12 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
             #expect(Nav.pick(from: origin, direction, among: [item(30, -30)]) == 0)
             #expect(Nav.pick(from: origin, direction, among: [item(20, -21), item(-30, 0)]) == nil)
             #expect(Nav.pick(from: origin, direction, among: [item(40, 37.5), item(50, 0)]) == 1)
-            #expect(Nav.pick(from: origin, direction, among: [item(30, 100), item(70, 74)],
-                             searchBeyondSector: true) == 0)
+            #expect(Nav.pick(from: origin, direction, among: [item(30, 100), item(70, 74)]) == nil)
 
             // A much closer diagonal loses to the first center on the same axis,
             // regardless of the order or dimensions of the aligned controls.
             let row = [origin, item(25, 4), item(300, 0), item(130, 0).insetBy(dx: -6, dy: 3), item(-30, 0)]
             #expect(Nav.pick(from: origin, direction, among: row) == 3)
-            #expect(Nav.pick(from: origin, direction, among: row, searchBeyondSector: true) == 3)
             #expect(Nav.links(row)[0][direction.rawValue] == 3)
         }
         #expect(Nav.pick(from: grid[0], .down, among: [CGRect(x: -10, y: -10, width: 300, height: 40)]) == nil)
@@ -320,6 +340,23 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(model.arrowPreviews[.left]?.target.pageID == 3)
     }
 
+    @MainActor @Test func aReverseMoveMustStillClearTheNewEdge() {
+        let controller = Controller()
+        let model = controller.model
+        let frames = [CGRect(x: 0, y: 0, width: 100, height: 40), CGRect(x: 10, y: 0, width: 140, height: 40)]
+        model.show(frames.map {
+            Target(element: nil, window: nil, pid: 1, appName: "Test", label: "", role: "AXButton",
+                   frame: $0, rank: 0, quality: 0)
+        }, selecting: 0)
+        model.phase = .targeting
+        controller.handle(.move(.right))
+        #expect(model.selected == 1)
+        #expect(model.arrowPreviews[.left] == nil)
+        controller.handle(.move(.left))
+        #expect(model.selected == 1)
+        #expect(model.edgeBump?.direction == .left)
+    }
+
     @MainActor @Test func previewsMatchArrowLandingsAndStopAtTheEdge() {
         let controller = Controller()
         let model = controller.model
@@ -341,7 +378,7 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(model.arrowPreviews.isEmpty)
     }
 
-    @MainActor @Test func arrowsStayOnChatButtonsAtTheEdgeAndTabReachesTheMenuBar() {
+    @MainActor @Test func leftStaysOnTheChatRowAndUpReachesTheHigherHeader() {
         let controller = Controller()
         let model = controller.model
         func close(_ x: CGFloat, _ y: CGFloat, kind: Target.Kind = .control) -> Target {
@@ -356,11 +393,13 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(model.edgeBump?.direction == .right)
         controller.handle(.move(.left))
         #expect(model.selected == 1)
+        #expect(model.arrowPreviews[.left] == nil)
+        #expect(model.arrowPreviews[.up]?.id == model.targets[0].id)
         controller.handle(.move(.left))
-        #expect(model.selected == 0)
-        controller.handle(.move(.left))
-        #expect(model.selected == 0)
+        #expect(model.selected == 1)
         #expect(model.edgeBump?.direction == .left)
+        controller.handle(.move(.up))
+        #expect(model.selected == 0)
         controller.handle(.cycle(-1))
         #expect(model.selected == 3)
     }

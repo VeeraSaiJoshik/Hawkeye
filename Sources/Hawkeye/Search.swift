@@ -197,30 +197,46 @@ enum Nav {
         }
     }
 
-    /// Stay in the same row or column when possible. Otherwise accept centers
-    /// in the arrow's 90° sector and wide controls intersected by the arrow.
-    static func pick(from: CGRect, _ direction: Direction, among candidates: [CGRect],
-                     searchBeyondSector: Bool = false) -> Int? {
-        let center = CGPoint(x: from.midX, y: from.midY)
+    /// On the movement axis the leading edge must clear the source by 30%
+    /// of the destination's size. Its trailing edge must also advance, so
+    /// a container spanning both source edges cannot become a neighbour.
+    static func distances(from: CGRect, _ direction: Direction, to candidate: CGRect)
+        -> (forward: CGFloat, offset: CGFloat)? {
+        guard !candidate.isEmpty else { return nil }
+        let beyond: CGFloat
+        switch direction {
+        case .left:
+            guard candidate.maxX < from.maxX else { return nil }
+            beyond = from.minX - candidate.minX
+        case .right:
+            guard candidate.minX > from.minX else { return nil }
+            beyond = candidate.maxX - from.maxX
+        case .up:
+            guard candidate.maxY < from.maxY else { return nil }
+            beyond = from.minY - candidate.minY
+        case .down:
+            guard candidate.minY > from.minY else { return nil }
+            beyond = candidate.maxY - from.maxY
+        }
         let horizontal = direction == .left || direction == .right
-        let edge = (horizontal ? from.width : from.height) / 2
+        guard beyond >= 0.3 * (horizontal ? candidate.width : candidate.height) else { return nil }
+        let dx = abs(candidate.midX - from.midX), dy = abs(candidate.midY - from.midY)
+        let (forward, offset) = horizontal ? (dx, dy) : (dy, dx)
+        // Outside the 90° sector, require a direct line between the controls.
+        // Check both centerlines so a wide tab and a narrow button below it
+        // can reach each other in either direction.
+        let span = horizontal ? max(from.height, candidate.height) : max(from.width, candidate.width)
+        guard offset <= forward || offset <= span / 2 else { return nil }
+        return (forward, offset)
+    }
+
+    static func pick(from: CGRect, _ direction: Direction, among candidates: [CGRect]) -> Int? {
         var aligned: (index: Int, forward: CGFloat)?
-        var fallback: (index: Int, distance: CGFloat)?
         var best: Int?
         var nearest = CGFloat.infinity
         var bestOffset = CGFloat.infinity
         for (index, candidate) in candidates.enumerated() {
-            // Skip the control itself and containers wrapped around it.
-            guard !candidate.contains(center) else { continue }
-            let dx = candidate.midX - center.x, dy = candidate.midY - center.y
-            let forward: CGFloat, offset: CGFloat
-            switch direction {
-            case .right: (forward, offset) = (dx, abs(dy))
-            case .left:  (forward, offset) = (-dx, abs(dy))
-            case .down:  (forward, offset) = (dy, abs(dx))
-            case .up:    (forward, offset) = (-dy, abs(dx))
-            }
-            guard forward > 0 else { continue }
+            guard let (forward, offset) = distances(from: from, direction, to: candidate) else { continue }
             // Left/right share a Y center, up/down share an X center. Only the
             // distance along that axis matters when several centers line up.
             if offset == 0 {
@@ -228,21 +244,14 @@ enum Nav {
                 continue
             }
             guard aligned == nil else { continue }
-            let halfSpan = (horizontal ? candidate.height : candidate.width) / 2
-            let outside = offset > forward && offset > halfSpan
-            if outside && !(searchBeyondSector && best == nil && forward > edge) { continue }
             let distance = hypot(forward, 0.8 * offset)
-            if outside {
-                if distance < (fallback?.distance ?? .infinity) { fallback = (index, distance) }
-                continue
-            }
             if distance < nearest || (distance == nearest && offset < bestOffset) {
                 best = index
                 nearest = distance
                 bestOffset = offset
             }
         }
-        return aligned?.index ?? best ?? fallback?.index
+        return aligned?.index ?? best
     }
 
     /// The window map and diagnostics use the same sectors as click mode.

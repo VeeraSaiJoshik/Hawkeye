@@ -650,8 +650,8 @@ final class Controller {
 
     /// ⌘⇧ + arrow: move the ring to the nearest control that way, in the same window. With
     /// nothing selected yet (the query bubble is up), start in the front app's window, from its
-    /// focused control, else the mouse pointer, else a corner. Menu commands have no window, so
-    /// there the arrows step through the matches instead.
+    /// focused control, else the mouse pointer, else a corner. For menu commands
+    /// use the positions of the matching menu titles.
     private func step(_ direction: Nav.Direction) {
         guard model.phase == .typing || model.phase == .targeting else { return }
         if model.phase == .targeting, let from = model.current?.target {
@@ -822,7 +822,8 @@ final class Controller {
     private func land(_ direction: Nav.Direction, from: CGRect) {
         let previous = model.current?.target
         let destination: Target
-        if let step = lastControlStep, step.to == model.current?.id, step.direction.opposite == direction {
+        if let step = lastControlStep, step.to == model.current?.id, step.direction.opposite == direction,
+           Nav.distances(from: from, direction, to: step.from.frame) != nil {
             destination = step.from
         } else if let i = Nav.pick(from: from, direction, among: navItems.map(\.frame)) {
             destination = navItems[i]

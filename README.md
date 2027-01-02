@@ -18,7 +18,7 @@ Press any button on screen from the keyboard.
    preview the available destinations. A soft blue line leaves each side of the glass
    toward the matching arrow’s destination when there’s space. At an edge the glass
    stretches toward the arrow and springs back, keeping the same selection. Pressing
-   the opposite arrow immediately returns to the control you came from if it’s still present.
+   the opposite arrow returns to the previous control when it still qualifies in that direction.
    **Tab** and **⇧Tab** cycle through all results, including overlapping controls and
    menu bar commands.
    **⌘⇧ + arrow keys** use the same alignment preference across clickable controls (any
@@ -270,15 +270,15 @@ swift test                                  # double-tap detector, matching, OCR
   substring. The window list and AX hit tests are fresh for each search. A word on a button, link
   or row can resolve to the control, promoting an icon match to visible text. Scrolling, changing
   scope or mode, pressing a target and closing the overlay invalidate the OCR cache.
-- **Arrow navigation** (`Nav` in `Search.swift`) first looks for the next center directly
-  ahead, matching Y for ←/→ or X for ↑/↓. If none lines up, two diagonals through the
-  current center define a 90° sector for each direction. A control also qualifies if a ray
-  straight along the arrow hits it, even if its center falls outside the sector.
-  Hawkeye ranks eligible centers by Euclidean distance after
-  multiplying the perpendicular distance by 0.8 (vertical for ←/→, horizontal for ↑/↓).
-  When the sector is empty, search checks for the nearest match whose center lies beyond
-  the selected control’s edge in that direction. With no such match, the selection stays put.
-  **⌘⇧ arrows** use the original sector across all visible controls in the window.
+- **Arrow navigation** (`Nav` in `Search.swift`) requires at least 30% of the destination’s
+  width (←/→) or height (↑/↓) to extend beyond the selected edge. The destination cannot
+  span both edges of the selection on that axis. Its center must lie in the arrow’s 90°
+  sector unless a line parallel to the arrow through either center crosses the other control.
+  This lets Up reach a wide tab above a small button. A control far above and slightly
+  left of the button is reachable with Up. Left stays put if nothing qualifies.
+  Among eligible controls, Hawkeye prefers a direct return, then the next center in the
+  same row or column. Otherwise it uses Euclidean distance with a 0.8 weight on the
+  perpendicular offset. **⌘⇧ arrows** use the same rules across visible controls in the window.
 - **Clickable elements** (`Walker.controls`): known control roles and list rows, plus anything
   that says it can be pressed or opened (`AXPress`, `AXOpen`): chats in Messages, icons in
   Finder, web elements with a click handler. Page-sized ones are left out, as web apps often put
