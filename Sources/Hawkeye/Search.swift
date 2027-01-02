@@ -190,8 +190,11 @@ enum Nav {
 
     /// Two diagonals through the source center bound each arrow's 90° sector.
     /// A center on the boundary is reachable with either adjacent arrow.
-    static func pick(from: CGRect, _ direction: Direction, among candidates: [CGRect]) -> Int? {
+    static func pick(from: CGRect, _ direction: Direction, among candidates: [CGRect],
+                     searchBeyondSector: Bool = false) -> Int? {
         let center = CGPoint(x: from.midX, y: from.midY)
+        let edge = (direction == .left || direction == .right ? from.width : from.height) / 2
+        var fallback: (index: Int, distance: CGFloat)?
         var best: Int?
         var nearest = CGFloat.infinity
         var bestOffset = CGFloat.infinity
@@ -206,7 +209,16 @@ enum Nav {
             case .down:  (forward, offset) = (dy, abs(dx))
             case .up:    (forward, offset) = (-dy, abs(dx))
             }
-            guard forward > 0, offset <= forward else { continue }
+            guard forward > 0 else { continue }
+            // Sparse search results can be far off-axis. Before jumping to a menu,
+            // consider centers beyond the requested edge, excluding same-column
+            // or same-row controls whose centers are only slightly misaligned.
+            if offset > forward {
+                guard searchBeyondSector, best == nil, forward > edge else { continue }
+                let distance = hypot(dx, dy)
+                if distance < (fallback?.distance ?? .infinity) { fallback = (index, distance) }
+                continue
+            }
             let distance = hypot(dx, dy)
             if distance < nearest || (distance == nearest && offset < bestOffset) {
                 best = index
@@ -214,10 +226,10 @@ enum Nav {
                 bestOffset = offset
             }
         }
-        return best
+        return best ?? fallback?.index
     }
 
-    /// The window map and diagnostic output use exactly the same moves as the overlay.
+    /// The window map and diagnostics use the same sectors as click mode.
     static func links(_ frames: [CGRect]) -> [[Int?]] {
         frames.map { frame in Direction.allCases.map { pick(from: frame, $0, among: frames) } }
     }

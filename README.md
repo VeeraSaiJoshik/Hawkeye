@@ -266,7 +266,9 @@ swift test                                  # double-tap detector, matching, OCR
 - **Arrow navigation** (`Nav` in `Search.swift`) uses two diagonals through the current
   center to define a 90° sector for each direction. The nearest center by Euclidean distance
   wins inside that sector. A center exactly on a diagonal qualifies for both adjacent arrows.
-  **⌘⇧ arrows** use the same rule across all visible controls in the window.
+  When the sector is empty, search checks for the nearest match whose center lies beyond
+  the selected control’s edge in that direction before moving to a menu command.
+  **⌘⇧ arrows** use the original sector across all visible controls in the window.
 - **Clickable elements** (`Walker.controls`): known control roles and list rows, plus anything
   that says it can be pressed or opened (`AXPress`, `AXOpen`): chats in Messages, icons in
   Finder, web elements with a click handler. Page-sized ones are left out, as web apps often put

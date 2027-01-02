@@ -208,7 +208,8 @@ final class Model {
         guard let current else { return nil }
         let placed = targets.indices.filter { targets[$0].target.kind != .menu }
         let frames = placed.map { targets[$0].target.exposed ?? targets[$0].target.frame }
-        return Nav.pick(from: current.target.exposed ?? current.target.frame, direction, among: frames)
+        return Nav.pick(from: current.target.exposed ?? current.target.frame, direction, among: frames,
+                        searchBeyondSector: mode == .search)
             .map { placed[$0] }
     }
 

@@ -255,6 +255,24 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Nav.links(grid)[0] == [nil, 3, nil, 1])
     }
 
+    @MainActor @Test func leftReachesAnOpenChatsCloseButtonBeforeTheMenuBar() {
+        let controller = Controller()
+        let model = controller.model
+        func close(_ x: CGFloat, _ y: CGFloat, kind: Target.Kind = .control) -> Target {
+            Target(element: nil, window: nil, pid: 1, appName: "Browser", label: "Close", role: "AXButton",
+                   frame: CGRect(x: x - 6, y: y - 6, width: 12, height: 12), rank: 0, quality: 0, kind: kind)
+        }
+        // Two minimized chats along the bottom, one open chat with its close button above-left.
+        model.show([close(323, 153), close(415, 411), close(508, 411), close(46, 7, kind: .menu)], selecting: 2)
+        model.phase = .targeting
+        controller.handle(.move(.left))
+        #expect(model.selected == 1)
+        controller.handle(.move(.left))
+        #expect(model.selected == 0)
+        controller.handle(.move(.left))
+        #expect(model.selected == 3)
+    }
+
     @MainActor @Test func holdingReturnOrKeypadEnterDoesNotRepeatClicks() throws {
         let tap = KeyTap()
         tap.capturing = true
