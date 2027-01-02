@@ -255,6 +255,22 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Nav.links(grid)[0] == [nil, 3, nil, 1])
     }
 
+    @MainActor @Test func holdingReturnOrKeypadEnterDoesNotRepeatClicks() throws {
+        let tap = KeyTap()
+        tap.capturing = true
+        var commands: [KeyCommand] = []
+        tap.onCommand = { commands.append($0) }
+        for key in [CGKeyCode(36), CGKeyCode(76)] {
+            let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true))
+            event.flags = []
+            #expect(tap.receive(.keyDown, event) == nil)
+            event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+            #expect(tap.receive(.keyDown, event) == nil)
+            #expect(tap.receive(.keyUp, event) == nil)
+        }
+        #expect(commands == [.submit, .submit])
+    }
+
     @MainActor @Test func tabReachesCoincidentControlsWithoutChangingArrowDirections() throws {
         let controller = Controller()
         controller.tap.capturing = true

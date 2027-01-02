@@ -52,6 +52,10 @@ Press any button on screen from the keyboard.
 4. **Return** presses the selected match, and the bubble flies back to the notch for the next
    command. Hawkeye stays open, chaining commands, until **Esc** (or another double tap of ⌘).
    A mouse click or a ⌘ shortcut also closes it. **Delete** or typing goes back to the query.
+5. To repeat a button click, turn on **Continuous Clicking** in **Settings** (off by default).
+   After clicking a button, press **Return** again with the search empty. Each tap clicks once
+   while the same button is visible in the focused window. Typing, navigating, scrolling or
+   leaving Hawkeye clears the shortcut.
 
 ## Arrow keys: click anything, scroll anything
 

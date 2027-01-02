@@ -33,13 +33,19 @@ final class Model {
     /// What the search covers: the window being worked in, or the whole screen.
     var scope: Search.Scope = .window { didSet { layoutBar() } }
     var query = "" { didSet { layoutBar() } }
+    var repeatButton: Target? { didSet { layoutBar() } }
     var mode: Mode = .search { didSet { layoutBar() } }
     /// Scroll mode, after Return: the arrow keys scroll the selected area instead of moving on.
     var locked = false
     /// What the empty bar says.
     var placeholder: String {
         switch mode {
-        case .search: return scope == .window ? "Find in this window" : "Find anywhere on screen"
+        case .search:
+            if let button = repeatButton {
+                let label = button.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                return label.isEmpty ? "Return to click again" : "Return to click “\(label)” again"
+            }
+            return scope == .window ? "Find in this window" : "Find anywhere on screen"
         case .windows: return "Choose a window to search"
         case .click: return "Move with the arrow keys"
         case .scroll: return locked ? "Scroll with the arrow keys" : "Choose an area to scroll"
@@ -121,7 +127,8 @@ final class Model {
     }
 
     /// Clear the query and results, ready for the next command.
-    func reset() {
+    func reset(repeating button: Target? = nil) {
+        repeatButton = button
         query = ""
         notice = nil
         message = nil

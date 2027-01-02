@@ -422,6 +422,7 @@ private struct MouseTimeView: View {
 private struct SettingsView: View {
     unowned let owner: AppDelegate
     @State private var replace = false
+    @AppStorage(Controller.continuousClickingKey) private var continuousClicking = false
 
     var body: some View {
         ScrollView {
@@ -436,6 +437,14 @@ private struct SettingsView: View {
                     }
                 }
                 Divider()
+                Toggle(isOn: $continuousClicking) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Continuous Clicking").fontWeight(.medium)
+                        Text("Press Return in an empty search to click the last button again.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch).tint(.white)
                 Toggle("Replace ⌘Tab with Hawkeye’s app switcher", isOn: $replace)
                     .toggleStyle(.switch).tint(.white)
                     .onChange(of: replace) { _, value in

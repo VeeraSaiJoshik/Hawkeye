@@ -8,6 +8,9 @@ import ApplicationServices
 /// locks onto it, and then the arrows scroll it. A triple tap of ⌘ highlights every clickable
 /// element: arrows move, Return clicks, and it stays open for the next one.
 final class Controller {
+    static let continuousClickingKey = "continuousClicking"
+    private var continuousClicking: Bool { UserDefaults.standard.bool(forKey: Self.continuousClickingKey) }
+    private var repeatPress: Task<Void, Never>?
     var onWillOpen: (() -> Void)?
     let tap = KeyTap()
     let model = Model()
@@ -413,6 +416,7 @@ final class Controller {
 
     /// Drop the results and go back to the query bar.
     private func clearSearch() {
+        forgetButton()
         cancelScrollProbe()
         cancelWindowSelection()
         cancelTextPress()
@@ -433,6 +437,7 @@ final class Controller {
     }
 
     func handle(_ command: KeyCommand) {
+        if command != .submit { forgetButton() }
         if case .appArrow(let direction) = command {
             scrolled()
             detectScroll(direction)
@@ -487,6 +492,11 @@ final class Controller {
             if !model.locked { lockArea() }
         case (.targeting, .submit):
             if selectedArea != nil { model.shakes += 1 } else { pressSelected() } // areas aren't clicked
+        case (.pressing, .submit) where model.repeatButton != nil:
+            // A second tap can arrive before the first press animation finishes.
+            model.reset(repeating: model.repeatButton)
+            model.phase = .typing
+            submit()
         case (.pressing, .type(let text)):
             // Already typing the next command while the press animates.
             refreshing?.cancel()
@@ -538,7 +548,8 @@ final class Controller {
 
     func submit() {
         let query = model.query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return }
+        guard !query.isEmpty else { return repeatClick() }
+        forgetButton()
         model.clearResults()
         forgetControls()
         areas = []
@@ -562,6 +573,36 @@ final class Controller {
         })
     }
 
+    private func forgetButton() {
+        repeatPress?.cancel()
+        repeatPress = nil
+        if model.repeatButton != nil { model.repeatButton = nil }
+    }
+
+    private func repeatClick() {
+        guard model.mode == .search, model.phase == .typing, !model.searching,
+              let button = model.repeatButton, repeatPress == nil else { return }
+        guard continuousClicking else { return forgetButton() }
+        repeatPress = Task { @MainActor [weak self] in
+            let pressed = await Presser.repeatClick(button)
+            guard let self, !Task.isCancelled else { return }
+            self.repeatPress = nil
+            guard let pressed else {
+                self.model.repeatButton = nil
+                self.model.message = "Button unavailable"
+                self.model.shakes += 1
+                return
+            }
+            self.search.invalidateOCR()
+            self.forgetControls()
+            self.areas = []
+            self.model.repeatButton = pressed
+            self.model.land(on: pressed)
+            self.model.phase = .pressing
+            self.resetAfterPress()
+        }
+    }
+
     private static let takesOver = Walker.textRoles.union(["AXPopUpButton", "AXMenuButton"])
 
     /// Press, pulse the ring, then fly back to the notch for the next command. Keys stay
@@ -583,7 +624,7 @@ final class Controller {
                 self.textPress = nil
                 guard self.model.phase == .pressing, self.model.current?.id == shown.id else { return }
                 if pressed {
-                    self.resetAfterPress(shown.id)
+                    self.resetAfterPress()
                 } else {
                     self.clearSearch()
                     self.model.message = "Text changed · Return to search again"
@@ -594,6 +635,9 @@ final class Controller {
             return
         }
         Presser.press(target)
+        if model.mode == .search && target.canRepeatClick && continuousClicking {
+            model.repeatButton = target
+        }
         if model.mode == .click {
             if Self.takesOver.contains(target.role) {
                 // Typing, or a menu's own arrow keys, come next: they belong to the app.
@@ -610,7 +654,7 @@ final class Controller {
             }
             return
         }
-        resetAfterPress(shown.id)
+        resetAfterPress()
     }
 
     private func cancelTextPress() {
@@ -618,10 +662,11 @@ final class Controller {
         textPress = nil
     }
 
-    private func resetAfterPress(_ id: Int) {
+    private func resetAfterPress() {
+        guard let id = model.current?.id else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self, self.model.phase == .pressing, self.model.current?.id == id else { return }
-            self.model.reset()
+            self.model.reset(repeating: self.model.repeatButton)
             self.model.phase = .typing
             self.prepareScrollProbe()
             self.search.prepareOCR(self.model.scope)
@@ -881,6 +926,7 @@ final class Controller {
 
     func close() {
         guard model.phase != .hidden else { return }
+        forgetButton()
         refreshing?.cancel()
         cancelScrollProbe()
         areas = []
