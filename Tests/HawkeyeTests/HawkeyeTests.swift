@@ -671,6 +671,35 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(read([button]).button(matching: original) == nil)
     }
 
+    @MainActor @Test func aTabAboveTheFirstRowIsPreviewedAndReachedWithoutScrolling() throws {
+        let geometry = PageGeometry(area: CGRect(x: 0, y: 0, width: 350, height: 400), scale: 1)
+        let window = AXUIElementCreateApplication(1)
+        let controller = Controller()
+        let model = controller.model
+        model.mode = .click
+        model.phase = .targeting
+        for offset in [80, 0] {
+            let reply: [String: Any] = [
+                "areas": [["id": 1, "top": offset, "max": 800, "frame": ["x": 0, "y": 80, "w": 350, "h": 320]]],
+                "items": [["id": 2, "role": "AXButton", "shown": ["x": 291, "y": 91, "w": 28, "h": 28], "scroller": 1],
+                          ["id": 3, "role": "AXRadioButton", "shown": ["x": 192, "y": 49, "w": 130, "h": 34]],
+                          ["id": 4, "role": "AXButton", "shown": ["x": 280, "y": 11, "w": 28, "h": 28]]]
+            ]
+            let page = Pages.build(reply, geometry, query: nil, pid: 1, window: window, appName: "Browser", rank: 0)
+            model.show(page.items, selecting: 0)
+            if offset > 0 {
+                #expect(model.arrowPreviews[.up] == nil)
+            } else {
+                try #require(model.arrowPreviews[.up]?.target.pageID == 3)
+                controller.handle(.move(.up))
+                try #require(model.current?.target.pageID == 3)
+                try #require(model.arrowPreviews[.down]?.target.pageID == 2)
+                controller.handle(.move(.down))
+                #expect(model.current?.target.pageID == 2)
+            }
+        }
+    }
+
     @Test func emptyOrPartialDocumentsLeaveMissingTargetsToAccessibility() {
         let geometry = PageGeometry(area: CGRect(x: 0, y: 0, width: 600, height: 400), scale: 1)
         let window = AXUIElementCreateApplication(1)

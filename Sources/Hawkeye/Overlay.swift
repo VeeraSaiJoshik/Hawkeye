@@ -251,6 +251,7 @@ final class Model {
         guard mode == .click, direction == .up || direction == .down,
               let current, current.target.element != nil || current.target.pageID != nil,
               returnIndex(direction) == nil else { return false }
+        if let edges = current.target.scrollEdges, direction == .up ? edges.top : edges.bottom { return false }
         guard let next else { return true }
         let frame = targets[next].target.frame
         return current.target.scroller.map { !$0.contains(CGPoint(x: frame.midX, y: frame.midY)) } ?? false

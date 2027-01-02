@@ -31,6 +31,8 @@ struct Target {
     var detail: String? = nil
     /// The visible part of the scrollable area this is in, if any.
     var scroller: CGRect? = nil
+    /// Known edges of the enclosing web list at the time of the snapshot.
+    var scrollEdges: (top: Bool, bottom: Bool)? = nil
     /// Evidence for rechecking OCR-only text before a coordinate click.
     var word: ScreenText.Word? = nil
     /// Window navigation uses the exposed portion. The ring still outlines the whole window.
