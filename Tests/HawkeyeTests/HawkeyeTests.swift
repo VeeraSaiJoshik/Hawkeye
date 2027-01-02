@@ -230,6 +230,20 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Nav.pick(from: middle, .up, among: grid) == 1)
     }
 
+    @Test func arrowsReachWideTabsBeforeControlsBeyondThem() {
+        let options = CGRect(x: 1291, y: 341, width: 28, height: 28)
+        let tab = CGRect(x: 1192, y: 299, width: 130, height: 34)
+        let filter = CGRect(x: 1280, y: 261, width: 28, height: 28)
+        #expect(Nav.pick(from: options, .up, among: [filter, tab]) == 1)
+        #expect(Nav.pick(from: options, .up, among: [filter, tab.offsetBy(dx: -25, dy: 0)]) == 0)
+
+        // The same geometry applies when moving sideways along a toolbar.
+        func transpose(_ r: CGRect) -> CGRect {
+            CGRect(x: r.minY, y: r.minX, width: r.height, height: r.width)
+        }
+        #expect(Nav.pick(from: transpose(options), .left, among: [filter, tab].map(transpose)) == 1)
+    }
+
     @Test func directionsFilterBeforeDiscountingThePerpendicularDistance() {
         let origin = CGRect(x: 0, y: 0, width: 20, height: 20)
         for direction in Nav.Direction.allCases {
