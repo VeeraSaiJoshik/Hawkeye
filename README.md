@@ -13,14 +13,15 @@ Press any button on screen from the keyboard.
 2. **Type a word** and press **Return**, e.g. `save`.
 3. A glass highlight surrounds the match **Return** will press. Its name and position in the
    results appear near the top of the display, moving to the bottom if the control is in the way.
-   The **arrow keys** move to the nearest match in that direction. Faint blue highlights
+   **Left and Right** prefer the next match in the same row. **Up and Down** prefer
+   the next match in the same column. Faint blue highlights
    preview the available destinations. A soft blue line leaves each side of the glass
    toward the matching arrow’s destination when there’s space. At an edge the glass
    stretches toward the arrow and springs back, keeping the same selection. Pressing
    the opposite arrow immediately returns to the control you came from if it’s still present.
    **Tab** and **⇧Tab** cycle through all results, including overlapping controls and
    menu bar commands.
-   **⌘⇧ + arrow keys** move the ring to the nearest clickable control in that direction (any
+   **⌘⇧ + arrow keys** use the same alignment preference across clickable controls (any
    button, link, field or row in the same window, web page or app). They work from a match, and
    also straight from the query bubble, before searching: then they start from the app's focused
    control, else the mouse pointer, else the window's corner. Use a plain arrow to move to a
@@ -269,8 +270,9 @@ swift test                                  # double-tap detector, matching, OCR
   substring. The window list and AX hit tests are fresh for each search. A word on a button, link
   or row can resolve to the control, promoting an icon match to visible text. Scrolling, changing
   scope or mode, pressing a target and closing the overlay invalidate the OCR cache.
-- **Arrow navigation** (`Nav` in `Search.swift`) uses two diagonals through the current
-  center to define a 90° sector for each direction. A control also qualifies if a ray
+- **Arrow navigation** (`Nav` in `Search.swift`) first looks for the next center directly
+  ahead, matching Y for ←/→ or X for ↑/↓. If none lines up, two diagonals through the
+  current center define a 90° sector for each direction. A control also qualifies if a ray
   straight along the arrow hits it, even if its center falls outside the sector.
   Hawkeye ranks eligible centers by Euclidean distance after
   multiplying the perpendicular distance by 0.8 (vertical for ←/→, horizontal for ↑/↓).

@@ -255,7 +255,7 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
                 case .down: return origin.offsetBy(dx: sideways, dy: forward)
                 }
             }
-            let choices = [origin, item(300, 0), item(20, 21), item(50, 48), item(60, -25)]
+            let choices = [origin, item(300, 1), item(20, 21), item(50, 48), item(60, -25)]
             // The 0.8 weight puts (50, 48) just ahead of (60, -25), while the
             // closer (20, 21) is still outside the original sector.
             #expect(Nav.pick(from: origin, direction, among: choices) == 3)
@@ -265,6 +265,13 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
             #expect(Nav.pick(from: origin, direction, among: [item(40, 37.5), item(50, 0)]) == 1)
             #expect(Nav.pick(from: origin, direction, among: [item(30, 100), item(70, 74)],
                              searchBeyondSector: true) == 0)
+
+            // A much closer diagonal loses to the first center on the same axis,
+            // regardless of the order or dimensions of the aligned controls.
+            let row = [origin, item(25, 4), item(300, 0), item(130, 0).insetBy(dx: -6, dy: 3), item(-30, 0)]
+            #expect(Nav.pick(from: origin, direction, among: row) == 3)
+            #expect(Nav.pick(from: origin, direction, among: row, searchBeyondSector: true) == 3)
+            #expect(Nav.links(row)[0][direction.rawValue] == 3)
         }
         #expect(Nav.pick(from: grid[0], .down, among: [CGRect(x: -10, y: -10, width: 300, height: 40)]) == nil)
         #expect(Nav.links(grid)[4] == [1, 7, 3, 5])
@@ -294,11 +301,11 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
                    frame: CGRect(x: x, y: y, width: 20, height: 20), rank: 0, quality: 0,
                    pageID: id, buttonDocument: "page")
         }
-        let a = button(1, 0, 0), b = button(2, 100, 0), c = button(3, 25, 40)
+        let a = button(1, 0, 0), b = button(2, 100, 40), c = button(3, 25, 40)
         model.mode = .click
         model.show([a, b, c], selecting: 1)
         model.phase = .targeting
-        #expect(model.neighbour(.left) == 2) // C is closer to B, but not to the right of A.
+        #expect(model.neighbour(.left) == 2) // C shares B's row but lies outside A's right sector.
         model.select(0)
         controller.handle(.move(.right))
         #expect(model.current?.target.pageID == 2)

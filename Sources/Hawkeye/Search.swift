@@ -197,14 +197,14 @@ enum Nav {
         }
     }
 
-    /// Accept centers in the arrow's 90° sector and controls intersected by
-    /// the arrow itself. A wide tab may sit directly above a small button
-    /// even when its center lies well outside the sector.
+    /// Stay in the same row or column when possible. Otherwise accept centers
+    /// in the arrow's 90° sector and wide controls intersected by the arrow.
     static func pick(from: CGRect, _ direction: Direction, among candidates: [CGRect],
                      searchBeyondSector: Bool = false) -> Int? {
         let center = CGPoint(x: from.midX, y: from.midY)
         let horizontal = direction == .left || direction == .right
         let edge = (horizontal ? from.width : from.height) / 2
+        var aligned: (index: Int, forward: CGFloat)?
         var fallback: (index: Int, distance: CGFloat)?
         var best: Int?
         var nearest = CGFloat.infinity
@@ -221,6 +221,13 @@ enum Nav {
             case .up:    (forward, offset) = (-dy, abs(dx))
             }
             guard forward > 0 else { continue }
+            // Left/right share a Y center, up/down share an X center. Only the
+            // distance along that axis matters when several centers line up.
+            if offset == 0 {
+                if forward < (aligned?.forward ?? .infinity) { aligned = (index, forward) }
+                continue
+            }
+            guard aligned == nil else { continue }
             let halfSpan = (horizontal ? candidate.height : candidate.width) / 2
             let outside = offset > forward && offset > halfSpan
             if outside && !(searchBeyondSector && best == nil && forward > edge) { continue }
@@ -235,7 +242,7 @@ enum Nav {
                 bestOffset = offset
             }
         }
-        return best ?? fallback?.index
+        return aligned?.index ?? best ?? fallback?.index
     }
 
     /// The window map and diagnostics use the same sectors as click mode.
