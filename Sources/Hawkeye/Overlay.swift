@@ -256,6 +256,19 @@ final class Model {
         return current.target.scroller.map { !$0.contains(CGPoint(x: frame.midX, y: frame.midY)) } ?? false
     }
 
+    /// Scrolling can reveal a destination we can't draw yet.
+    var arrowPreviews: [Nav.Direction: Shown] {
+        guard phase == .targeting, !locked, let current,
+              current.target.kind != .scroll || mode == .scroll else { return [:] }
+        var previews: [Nav.Direction: Shown] = [:]
+        for direction in Nav.Direction.allCases {
+            guard let index = neighbour(direction), !scrollFirst(direction, next: index),
+                  targets[index].rect != current.rect else { continue }
+            previews[direction] = targets[index]
+        }
+        return previews
+    }
+
     /// The next match in order, leaving any control reached with ⌘⇧ + arrows.
     func move(_ step: Int) {
         guard !targets.isEmpty else { return }
@@ -369,7 +382,8 @@ struct ScreenOverlay: View {
                 Marks(rects: model.targets.compactMap { shown in
                     guard shown.id != model.current?.id, shown.rect.intersects(screen) else { return nil }
                     return local(shown.rect)
-                }, active: model.highlight.map(local))
+                }, active: model.highlight.map(local),
+                   destinations: model.arrowPreviews.mapValues { local($0.rect) })
                 .equatable()
                 .transition(.opacity)
             }

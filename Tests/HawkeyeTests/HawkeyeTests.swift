@@ -304,11 +304,34 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(model.current?.target.pageID == 2)
         model.show([c, a, b], selecting: 2) // A delayed refresh changed the result order.
         #expect(model.neighbour(.left) == 1)
+        #expect(model.arrowPreviews[.left]?.target.pageID == 1)
         controller.handle(.move(.left))
         #expect(model.current?.target.pageID == 1)
         controller.handle(.move(.right))
         model.show([c, b], selecting: 1)
         #expect(model.neighbour(.left) == 0)
+        #expect(model.arrowPreviews[.left]?.target.pageID == 3)
+    }
+
+    @MainActor @Test func previewsMatchArrowLandingsAndStopAtTheEdge() {
+        let controller = Controller()
+        let model = controller.model
+        model.mode = .click
+        model.show(grid.map {
+            Target(element: nil, window: nil, pid: 1, appName: "Grid", label: "", role: "AXButton",
+                   frame: $0, rank: 0, quality: 0)
+        }, selecting: 4)
+        model.phase = .targeting
+        let previews = model.arrowPreviews
+        #expect(previews.count == 4)
+        for direction in Nav.Direction.allCases {
+            model.select(4)
+            controller.handle(.move(direction))
+            #expect(model.current?.id == previews[direction]?.id)
+            #expect(model.arrowPreviews[direction] == nil)
+        }
+        model.phase = .pressing
+        #expect(model.arrowPreviews.isEmpty)
     }
 
     @MainActor @Test func arrowsStayOnChatButtonsAtTheEdgeAndTabReachesTheMenuBar() {

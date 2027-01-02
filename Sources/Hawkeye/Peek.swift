@@ -11,6 +11,13 @@ final class PeekModel {
     var active: Int?
     /// The windows one press reaches from the active one, by `id`.
     var arrows: [Int: [Nav.Direction]] = [:]
+    var destinations: [Nav.Direction: CGRect] {
+        var result: [Nav.Direction: CGRect] = [:]
+        for window in windows {
+            for direction in arrows[window.id] ?? [] { result[direction] = window.rect }
+        }
+        return result
+    }
     var edgeBump: EdgeBump?
 }
 
@@ -92,7 +99,8 @@ private struct PeekOverlay: View {
         ZStack(alignment: .topLeading) {
             Color.clear
             Marks(rects: model.windows.filter { $0.id != model.active }.map { local($0.rect) },
-                  active: active.map { local($0.rect).insetBy(dx: 3, dy: 3) })
+                  active: active.map { local($0.rect).insetBy(dx: 3, dy: 3) },
+                  destinations: model.destinations.mapValues(local))
             if let active, active.rect.intersects(screen) {
                 let rect = local(active.rect).insetBy(dx: 3, dy: 3)
                 Highlight(rect: rect, sample: active.target.exposed ?? active.target.frame,
