@@ -71,6 +71,9 @@ final class Model {
     var edgeBump: EdgeBump?
     /// Set once an arrow key moves the selection; until then, a better match arriving takes the lead.
     private var moved = false
+    /// Reversing the last arrow retraces the move even on an asymmetric layout.
+    /// Use stable IDs because search results can be reordered while typing.
+    private var lastStep: (from: Int, to: Int, direction: Nav.Direction)?
     private var nextID = 0
     /// The notch (or a sliver under the menu bar) the bubble grows out of.
     private(set) var home = CGRect.zero
@@ -138,6 +141,7 @@ final class Model {
     }
 
     func clearResults() {
+        lastStep = nil
         edgeBump = nil
         targets = []
         selected = 0
@@ -150,15 +154,27 @@ final class Model {
     func show(_ found: [Target], selecting index: Int) {
         focus = nil
         var known: [ElementKey: Int] = [:]
-        for shown in targets { if let element = shown.target.element { known[ElementKey(element: element)] = shown.id } }
+        var page: [Int: Shown] = [:]
+        for shown in targets {
+            if let element = shown.target.element { known[ElementKey(element: element)] = shown.id }
+            else if let id = shown.target.pageID { page[id] = shown }
+        }
         targets = found.map { target in
             if let id = target.element.flatMap({ known.removeValue(forKey: ElementKey(element: $0)) }) {
                 return Shown(id: id, target: target)
+            }
+            // A delayed click-mode refresh can arrive between two arrow presses.
+            if let id = target.pageID, let previous = page.removeValue(forKey: id),
+               previous.target.pid == target.pid, previous.target.window == target.window,
+               previous.target.buttonDocument == target.buttonDocument,
+               previous.target.role == target.role, previous.target.label == target.label {
+                return Shown(id: previous.id, target: target)
             }
             defer { nextID += 1 }
             return Shown(id: nextID, target: target)
         }
         selected = index
+        if phase == .pressing || lastStep?.to != current?.id { lastStep = nil }
         moved = true
     }
 
@@ -197,17 +213,31 @@ final class Model {
     }
 
     /// Put the ring on a match.
-    func select(_ index: Int) {
+    func select(_ index: Int, via direction: Nav.Direction? = nil) {
         guard targets.indices.contains(index) else { return }
+        if let direction, let current {
+            lastStep = (current.id, targets[index].id, direction)
+        } else {
+            lastStep = nil
+        }
         moved = true
         focus = nil
         selected = index
     }
 
-    /// The match an arrow key leads to from the current one, nil at an edge. Menu commands have no
-    /// place of their own on screen, so they are left out.
+    private func returnIndex(_ direction: Nav.Direction) -> Int? {
+        guard let lastStep, lastStep.to == current?.id, lastStep.direction.opposite == direction else { return nil }
+        return targets.firstIndex { $0.id == lastStep.from }
+    }
+
+    /// Both the overlay and keyboard use this destination, including a reverse move.
     func neighbour(_ direction: Nav.Direction) -> Int? {
         guard let current else { return nil }
+        if let index = returnIndex(direction) { return index }
+        if current.target.kind == .menu {
+            let index = selected + (direction == .down || direction == .right ? 1 : -1)
+            return targets.indices.contains(index) ? index : nil
+        }
         let placed = targets.indices.filter { targets[$0].target.kind != .menu }
         let frames = placed.map { targets[$0].target.exposed ?? targets[$0].target.frame }
         return Nav.pick(from: current.target.exposed ?? current.target.frame, direction, among: frames,
@@ -215,9 +245,21 @@ final class Model {
             .map { placed[$0] }
     }
 
+    /// At a list boundary the next item may only appear after scrolling.
+    /// A visible return destination always wins over another scroll.
+    func scrollFirst(_ direction: Nav.Direction, next: Int?) -> Bool {
+        guard mode == .click, direction == .up || direction == .down,
+              let current, current.target.element != nil || current.target.pageID != nil,
+              returnIndex(direction) == nil else { return false }
+        guard let next else { return true }
+        let frame = targets[next].target.frame
+        return current.target.scroller.map { !$0.contains(CGPoint(x: frame.midX, y: frame.midY)) } ?? false
+    }
+
     /// The next match in order, leaving any control reached with ⌘⇧ + arrows.
     func move(_ step: Int) {
         guard !targets.isEmpty else { return }
+        lastStep = nil
         moved = true
         if focus != nil {
             focus = nil
@@ -253,6 +295,7 @@ final class Model {
 
     /// ⌘⇧ + arrows, ⌥ + arrows: put the ring on any control or area.
     func land(on target: Target) {
+        lastStep = nil
         moved = true
         focus = Shown(id: nextID, target: target)
         nextID += 1

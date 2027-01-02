@@ -23,6 +23,7 @@ final class Controller {
     /// Every visible control of the window the arrows are moving in, fetched on the first arrow.
     private var navWindow: AXUIElement?
     private var navItems: [Target] = []
+    private var lastControlStep: (from: Target, to: Int, direction: Nav.Direction)?
     private var navLoading = false
     private var reframing: DispatchWorkItem?
     /// The front window's scrollable areas, fetched on the first ⌥←/→. Kept across scrolls
@@ -319,9 +320,9 @@ final class Controller {
         if found.count == 1 { lockArea() } // nothing to choose between
     }
 
-    /// Highlight every clickable element. The ring stays on `current` if it is still there, else
+    /// Highlight every clickable element. The ring stays on the selection if it is still there, else
     /// goes to what is nearest to it; at first, to the focused control or the mouse pointer.
-    private func collectClickables(keeping current: Target? = nil, initial: Bool = false) {
+    private func collectClickables(initial: Bool = false) {
         collecting += 1
         let token = collecting
         search.frontControls { [weak self] _, bounds, focused, items in
@@ -341,6 +342,8 @@ final class Controller {
             self.model.message = nil
             let mouse = CGEvent(source: nil)?.location ?? .zero
             let pointer = CGRect(origin: bounds.contains(mouse) ? mouse : CGPoint(x: bounds.midX, y: bounds.midY), size: .zero)
+            // A key may have moved the selection while the refresh was in flight.
+            let current = initial ? nil : self.model.current?.target
             let same = current?.element.flatMap { element in
                 items.firstIndex { $0.element.map { CFEqual($0, element) } ?? false }
             } ?? current?.pageID.flatMap { id in items.firstIndex { $0.pageID == id } }
@@ -362,7 +365,7 @@ final class Controller {
     private func refreshClickables(after delay: TimeInterval) {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isOpen, self.model.mode == .click, !self.reaching else { return }
-            self.collectClickables(keeping: self.model.current?.target)
+            self.collectClickables()
         }
         refreshing?.cancel()
         refreshing = work
@@ -676,27 +679,17 @@ final class Controller {
     }
 
     private func select(_ index: Int?, toward direction: Nav.Direction) {
-        if let index { model.select(index) }
+        if let index { model.select(index, via: direction) }
         else { model.edgeBump = EdgeBump(direction: direction) }
     }
 
     /// Keep arrows spatial. Tab can still reach commands with no position of their own.
     private func move(_ direction: Nav.Direction, heldFor: TimeInterval = 0) {
-        guard model.phase == .targeting, let current = model.current else { return }
+        guard model.phase == .targeting, model.current != nil else { return }
         if selectedArea != nil { return scroll(direction, heldFor: heldFor) }
         if model.mode == .click && reaching { return }
-        if current.target.kind == .menu {
-            let index = model.selected + (direction == .down || direction == .right ? 1 : -1)
-            return select(model.targets.indices.contains(index) ? index : nil, toward: direction)
-        }
         let next = model.neighbour(direction)
-        if model.mode == .click && (direction == .up || direction == .down) {
-            let leaves = next.map { i in
-                let frame = model.targets[i].target.frame
-                return current.target.scroller.map { !$0.contains(CGPoint(x: frame.midX, y: frame.midY)) } ?? false
-            } ?? true
-            if leaves { return reach(direction, else: next) }
-        }
+        if model.scrollFirst(direction, next: next) { return reach(direction, else: next) }
         select(next, toward: direction)
     }
 
@@ -872,12 +865,21 @@ final class Controller {
     }
 
     private func land(_ direction: Nav.Direction, from: CGRect) {
-        guard let i = Nav.pick(from: from, direction, among: navItems.map(\.frame)) else {
+        let previous = model.current?.target
+        let destination: Target
+        if let step = lastControlStep, step.to == model.current?.id, step.direction.opposite == direction {
+            destination = step.from
+        } else if let i = Nav.pick(from: from, direction, among: navItems.map(\.frame)) {
+            destination = navItems[i]
+        } else {
             if model.current != nil { model.edgeBump = EdgeBump(direction: direction) }
             else { model.shakes += 1 }
             return
         }
-        model.land(on: navItems[i])
+        model.land(on: destination)
+        if let previous, previous.kind != .scroll, let id = model.current?.id {
+            lastControlStep = (previous, id, direction)
+        } else { lastControlStep = nil }
         model.phase = .targeting
     }
 
@@ -919,6 +921,7 @@ final class Controller {
     }
 
     private func forgetControls() {
+        lastControlStep = nil
         navWindow = nil
         navItems = []
     }

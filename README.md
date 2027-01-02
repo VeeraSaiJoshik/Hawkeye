@@ -14,7 +14,8 @@ Press any button on screen from the keyboard.
 3. A glass highlight surrounds the match **Return** will press. Its name and position in the
    results appear near the top of the display, moving to the bottom if the control is in the way.
    The **arrow keys** move to the nearest match in that direction. At an edge the glass
-   stretches toward the arrow and springs back, keeping the same selection.
+   stretches toward the arrow and springs back, keeping the same selection. Pressing
+   the opposite arrow immediately returns to the control you came from if it’s still present.
    **Tab** and **⇧Tab** cycle through all results, including overlapping controls and
    menu bar commands.
    **⌘⇧ + arrow keys** move the ring to the nearest clickable control in that direction (any

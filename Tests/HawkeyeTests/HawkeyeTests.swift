@@ -286,6 +286,31 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         }
     }
 
+    @MainActor @Test func reversingAnArrowReturnsToThePreviousControlWhileItIsStillPresent() {
+        let controller = Controller()
+        let model = controller.model
+        func button(_ id: Int, _ x: CGFloat, _ y: CGFloat) -> Target {
+            Target(element: nil, window: nil, pid: 1, appName: "Test", label: "Button", role: "AXButton",
+                   frame: CGRect(x: x, y: y, width: 20, height: 20), rank: 0, quality: 0,
+                   pageID: id, buttonDocument: "page")
+        }
+        let a = button(1, 0, 0), b = button(2, 100, 0), c = button(3, 25, 40)
+        model.mode = .click
+        model.show([a, b, c], selecting: 1)
+        model.phase = .targeting
+        #expect(model.neighbour(.left) == 2) // C is closer to B, but not to the right of A.
+        model.select(0)
+        controller.handle(.move(.right))
+        #expect(model.current?.target.pageID == 2)
+        model.show([c, a, b], selecting: 2) // A delayed refresh changed the result order.
+        #expect(model.neighbour(.left) == 1)
+        controller.handle(.move(.left))
+        #expect(model.current?.target.pageID == 1)
+        controller.handle(.move(.right))
+        model.show([c, b], selecting: 1)
+        #expect(model.neighbour(.left) == 0)
+    }
+
     @MainActor @Test func arrowsStayOnChatButtonsAtTheEdgeAndTabReachesTheMenuBar() {
         let controller = Controller()
         let model = controller.model

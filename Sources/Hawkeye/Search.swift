@@ -186,6 +186,15 @@ enum Match {
 enum Nav {
     enum Direction: Int, CaseIterable {
         case up, down, left, right
+
+        var opposite: Self {
+            switch self {
+            case .up: .down
+            case .down: .up
+            case .left: .right
+            case .right: .left
+            }
+        }
     }
 
     /// Accept centers in the arrow's 90° sector and controls intersected by
