@@ -21,6 +21,62 @@ enum Presser {
         }
     }
 
+    /// Wait behind the first press, then locate the very same button again. A
+    /// repeat must never reactivate an app or reuse a previous click point.
+    static func repeatClick(_ original: Target) async -> Target? {
+        guard original.canRepeatClick, !Task.isCancelled else { return nil }
+        let refreshed: Target? = await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: liveButton(original)) }
+        }
+        guard let button = refreshed, let window = button.window,
+              let focused = Walker.element(Walker.attribute(AXUIElementCreateApplication(button.pid), "AXFocusedWindow")),
+              CFEqual(focused, window), NSWorkspace.shared.frontmostApplication?.processIdentifier == button.pid,
+              !Task.isCancelled else { return nil }
+        if let element = button.element {
+            switch AXUIElementPerformAction(element, kAXPressAction as CFString) {
+            case .success: break
+            case .actionUnsupported, .notImplemented: click(button.clickPoint)
+            default: return nil // a timeout may mean the action already happened
+            }
+        } else {
+            click(button.clickPoint)
+        }
+        return button
+    }
+
+    private static func liveButton(_ original: Target) -> Target? {
+        let walker = Walker(query: "", everything: true)
+        guard let owner = original.window,
+              let window = walker.windows(of: original.pid).first(where: { $0.focused && CFEqual($0.element, owner) })
+        else { return nil }
+        var button = original
+        if let element = original.element {
+            guard Walker.attribute(element, "AXRole") as? String == "AXButton",
+                  Walker.attribute(element, "AXEnabled") as? Bool != false,
+                  let frame = Walker.frame(element), !frame.isEmpty else { return nil }
+            button.frame = frame
+            // A button can remain in the AX tree behind a sheet or outside a scroller.
+            let point = button.clickPoint
+            var hit: AXUIElement?
+            let app = AXUIElementCreateApplication(button.pid)
+            AXUIElementSetMessagingTimeout(app, 0.25)
+            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success,
+                  var node = hit else { return nil }
+            for _ in 0..<6 {
+                if CFEqual(node, element) { break }
+                guard let parent = Walker.element(Walker.attribute(node, "AXParent")) else { return nil }
+                node = parent
+            }
+            guard CFEqual(node, element) else { return nil }
+        } else {
+            guard let match = Search.snapshot(window)?.button(matching: original) else { return nil }
+            button = match
+        }
+        guard window.frame.contains(button.clickPoint),
+              walker.visible(button.clickPoint, cgIndex: window.cgIndex) else { return nil }
+        return button
+    }
+
     /// Activation can itself rearrange windows. Check the word after bringing its app
     /// forward, and fail closed if the display, owner or word has disappeared.
     static func pressText(_ target: Target) async -> Bool {

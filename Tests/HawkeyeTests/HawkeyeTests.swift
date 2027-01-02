@@ -531,6 +531,27 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct PageReaderTests {
+    @Test func repeatFollowsTheSameButtonButRejectsReusedIDsAndDisabledButtons() throws {
+        let geometry = PageGeometry(area: CGRect(x: 0, y: 0, width: 600, height: 400), scale: 1)
+        let window = AXUIElementCreateApplication(1)
+        func read(_ items: [[String: Any]]) -> PageRead {
+            Pages.build(["items": items], geometry, query: nil, pid: 1, window: window, appName: "Browser", rank: 0)
+        }
+        var button: [String: Any] = ["role": "AXButton", "id": 1, "buttonDocument": "first",
+                                     "shown": ["x": 10, "y": 20, "w": 100, "h": 40]]
+        let original = try #require(read([button]).items.first)
+        button["shown"] = ["x": 110, "y": 20, "w": 100, "h": 40]
+        button["at"] = [0.2, 0.25]
+        #expect(read([button]).button(matching: original)?.clickPoint == CGPoint(x: 130, y: 30))
+        button["id"] = 2
+        #expect(read([button]).button(matching: original) == nil)
+        button["id"] = 1
+        button["buttonDocument"] = "second"
+        #expect(read([button]).button(matching: original) == nil)
+        button["buttonDocument"] = nil
+        #expect(read([button]).button(matching: original) == nil)
+    }
+
     @Test func emptyOrPartialDocumentsLeaveMissingTargetsToAccessibility() {
         let geometry = PageGeometry(area: CGRect(x: 0, y: 0, width: 600, height: 400), scale: 1)
         let window = AXUIElementCreateApplication(1)

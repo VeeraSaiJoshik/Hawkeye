@@ -38,6 +38,14 @@ struct Target {
     /// An element of a web page read by the Page Reader extension (no AX element): pressed by a
     /// click at its center, and followed after a scroll by asking the page where it went.
     var pageID: Int? = nil
+    /// Scope a Page Reader button ID to the document that issued it.
+    var buttonDocument: String? = nil
+
+    var canRepeatClick: Bool {
+        kind == .control && role == "AXButton" && window != nil
+            && (element != nil || (pageID != nil && buttonDocument != nil))
+    }
+
     /// For a scrolling box in a page: a point where the wheel reaches it rather than a box inside.
     var aim: CGPoint? = nil
     /// For a page element: where to click it, as a fraction of its frame (so it survives a
