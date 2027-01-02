@@ -163,7 +163,6 @@ enum Pages {
             return t
         }
         var boxes: [Int: CGRect] = [:]
-        var edges: [Int: (top: Bool, bottom: Bool)] = [:]
         for case let item as [String: Any] in reply["areas"] as? [Any] ?? [] {
             guard let frame = geometry.screen(item["frame"])?.intersection(geometry.area), !frame.isNull else { continue }
             var area = target(item, role: "AXScrollArea", frame: frame, kind: .scroll)
@@ -171,9 +170,6 @@ enum Pages {
             if let id = area.pageID {
                 boxes[id] = frame
                 page.offsets[id] = ScrollPosition(x: PageGeometry.number(item["left"]), y: PageGeometry.number(item["top"]))
-                if let top = page.offsets[id]?.y, let limit = PageGeometry.number(item["max"]), limit > 0, top >= 0 {
-                    edges[id] = (top == 0, top >= limit)
-                }
             }
             page.areas.append(area)
         }
@@ -185,10 +181,7 @@ enum Pages {
         for case let item as [String: Any] in reply["items"] as? [Any] ?? [] {
             guard let frame = geometry.screen(item["shown"])?.intersection(geometry.area), !frame.isNull else { continue }
             var t = target(item, role: item["role"] as? String ?? "AXButton", frame: frame)
-            if let id = (item["scroller"] as? NSNumber)?.intValue {
-                t.scroller = boxes[id]
-                t.scrollEdges = edges[id]
-            }
+            t.scroller = (item["scroller"] as? NSNumber).flatMap { boxes[$0.intValue] }
             page.items.append(t)
         }
         if let query {

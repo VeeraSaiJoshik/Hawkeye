@@ -31,8 +31,6 @@ struct Target {
     var detail: String? = nil
     /// The visible part of the scrollable area this is in, if any.
     var scroller: CGRect? = nil
-    /// Known edges of the enclosing web list at the time of the snapshot.
-    var scrollEdges: (top: Bool, bottom: Bool)? = nil
     /// Evidence for rechecking OCR-only text before a coordinate click.
     var word: ScreenText.Word? = nil
     /// Window navigation uses the exposed portion. The ring still outlines the whole window.
@@ -939,9 +937,7 @@ final class Search {
 
     /// The front app's focused window, every visible control in it, and where to start moving
     /// from: its focused control if that is a small, visible one.
-    /// `following`: an element whose new frame is reported as `start` instead, after a scroll.
-    func frontControls(following: Target? = nil,
-                       done: @escaping (_ window: AXUIElement?, _ bounds: CGRect, _ start: CGRect?, _ items: [Target]) -> Void) {
+    func frontControls(done: @escaping (_ window: AXUIElement?, _ bounds: CGRect, _ start: CGRect?, _ items: [Target]) -> Void) {
         queue.async {
             let walker = Walker(query: "", everything: true)
             guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
@@ -951,12 +947,6 @@ final class Search {
             }
             walker.page = Self.snapshot(window)
             let items = walker.controls(window)
-            if let following {
-                let frame = following.pageID.map { id in items.first { $0.pageID == id }?.frame }
-                    ?? following.element.flatMap(Walker.frame)
-                DispatchQueue.main.async { done(window.element, window.frame, frame, items) }
-                return
-            }
             var start: CGRect?
             let app = AXUIElementCreateApplication(pid)
             if let focused = Walker.element(Walker.attribute(app, "AXFocusedUIElement")),

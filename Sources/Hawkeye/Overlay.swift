@@ -245,26 +245,12 @@ final class Model {
             .map { placed[$0] }
     }
 
-    /// At a list boundary the next item may only appear after scrolling.
-    /// A visible return destination always wins over another scroll.
-    func scrollFirst(_ direction: Nav.Direction, next: Int?) -> Bool {
-        guard mode == .click, direction == .up || direction == .down,
-              let current, current.target.element != nil || current.target.pageID != nil,
-              returnIndex(direction) == nil else { return false }
-        if let edges = current.target.scrollEdges, direction == .up ? edges.top : edges.bottom { return false }
-        guard let next else { return true }
-        let frame = targets[next].target.frame
-        return current.target.scroller.map { !$0.contains(CGPoint(x: frame.midX, y: frame.midY)) } ?? false
-    }
-
-    /// Scrolling can reveal a destination we can't draw yet.
     var arrowPreviews: [Nav.Direction: Shown] {
         guard phase == .targeting, !locked, let current,
               current.target.kind != .scroll || mode == .scroll else { return [:] }
         var previews: [Nav.Direction: Shown] = [:]
         for direction in Nav.Direction.allCases {
-            guard let index = neighbour(direction), !scrollFirst(direction, next: index),
-                  targets[index].rect != current.rect else { continue }
+            guard let index = neighbour(direction), targets[index].rect != current.rect else { continue }
             previews[direction] = targets[index]
         }
         return previews

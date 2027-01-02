@@ -70,7 +70,8 @@ starts a normal search, and a mouse click or a ⌘ shortcut closes Hawkeye.
 - **Triple tap ⌘** shows clickable controls with dotted outlines. **Arrow keys** move the glass highlight,
   **Return** clicks, **Esc** closes. It stays open after a click and looks again at what changed,
   except after a text field or a pop-up menu, where the keys go to the app.
-  - ↑/↓ at the edge of a page or list scroll it and carry on with what comes into view.
+  - Arrows only navigate visible controls. At an edge, the glass springs back and the
+    page stays put. To scroll, use the trackpad, mouse wheel or **⌃⌘S**.
   - The highlight starts on the focused control, else nearest the mouse pointer.
     Its white outline surrounds a glass rim tinted by the selected item. Tiny bubbles
     drift outward as the highlight lands.

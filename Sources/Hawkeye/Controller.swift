@@ -35,8 +35,6 @@ final class Controller {
     /// Counts requests for a window's scrollable areas or clickable elements, so a late answer is dropped.
     private var collecting = 0
     private var refreshing: DispatchWorkItem?
-    /// True while an arrow key at the edge of the page scrolls it to find more.
-    private var reaching = false
     /// ⌃⌘ + arrow presses waiting for the window before them to come forward.
     private var focusQueue: [Nav.Direction] = []
     private var focusing = false
@@ -58,7 +56,8 @@ final class Controller {
         tap.choosingWindow = { [weak self] in self?.model.mode == .windows }
         tap.takesArrows = { [weak self] in
             guard let self else { return false }
-            return self.model.phase == .targeting || self.model.mode != .search
+            return self.model.mode != .search || self.model.searching
+                || self.model.phase == .targeting || self.model.phase == .pressing
         }
     }
 
@@ -364,52 +363,12 @@ final class Controller {
     /// Look again shortly: the page scrolled, or a click may have changed what is there.
     private func refreshClickables(after delay: TimeInterval) {
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.isOpen, self.model.mode == .click, !self.reaching else { return }
+            guard let self, self.isOpen, self.model.mode == .click else { return }
             self.collectClickables()
         }
         refreshing?.cancel()
         refreshing = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    /// ↑/↓ among the clickable elements, where the next one that way would leave the scrolling page
-    /// or list (or there is none): scroll it half a page first, and go on to what comes into view.
-    /// If it was already at its end, go to `next`.
-    private func reach(_ direction: Nav.Direction, else next: Int?) {
-        guard let current = model.current?.target, current.element != nil || current.pageID != nil else {
-            return select(next, toward: direction)
-        }
-        reaching = true
-        let saved = CGEvent(source: nil)?.location
-        let distance = (current.scroller?.height ?? 800) / 2 * (direction == .down ? -1 : 1)
-        let visible = current.scroller.map { $0.intersection(current.frame) } ?? current.frame
-        let spot = visible.isNull ? current.frame : visible
-        // Scrolling goes to what is under the pointer; it is put back afterwards.
-        CGWarpMouseCursorPosition(CGPoint(x: spot.midX, y: spot.midY))
-        CGAssociateMouseAndMouseCursorPosition(1)
-        wheel(at: CGPoint(x: spot.midX, y: spot.midY), by: Int32(distance / 8), sideways: false, times: 8)
-        collecting += 1
-        let token = collecting
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.search.frontControls(following: current) { [weak self] _, _, frame, items in
-                guard let self else { return }
-                self.reaching = false
-                if let saved {
-                    CGWarpMouseCursorPosition(saved)
-                    CGAssociateMouseAndMouseCursorPosition(1)
-                }
-                guard self.collecting == token, self.model.mode == .click, self.model.phase == .targeting else { return }
-                if let frame, abs(frame.minY - current.frame.minY) < 2 {
-                    self.select(next, toward: direction)
-                    return
-                }
-                guard !items.isEmpty else { return self.select(nil, toward: direction) }
-                // A list may recycle a row that scrolled out: then go by how far it scrolled.
-                let from = frame ?? current.frame.offsetBy(dx: 0, dy: distance)
-                self.model.show(items, selecting: Nav.pick(from: from, direction, among: items.map(\.frame))
-                    ?? Self.nearest(to: from, among: items))
-            }
-        }
     }
 
     /// Return on an area: from here the arrow keys scroll it, and so does the trackpad.
@@ -451,7 +410,7 @@ final class Controller {
         cancelScrollProbe()
         if case .cycle(let step) = command {
             // Co-located or nested controls may never be the nearest in a sector.
-            if model.phase == .targeting && !model.locked && !reaching { model.move(step) }
+            if model.phase == .targeting && !model.locked { model.move(step) }
             return
         }
         if model.mode == .click, model.searching, case .move(let direction, let heldFor) = command {
@@ -678,19 +637,15 @@ final class Controller {
         }
     }
 
-    private func select(_ index: Int?, toward direction: Nav.Direction) {
-        if let index { model.select(index, via: direction) }
-        else { model.edgeBump = EdgeBump(direction: direction) }
-    }
-
     /// Keep arrows spatial. Tab can still reach commands with no position of their own.
     private func move(_ direction: Nav.Direction, heldFor: TimeInterval = 0) {
         guard model.phase == .targeting, model.current != nil else { return }
         if selectedArea != nil { return scroll(direction, heldFor: heldFor) }
-        if model.mode == .click && reaching { return }
-        let next = model.neighbour(direction)
-        if model.scrollFirst(direction, next: next) { return reach(direction, else: next) }
-        select(next, toward: direction)
+        if let index = model.neighbour(direction) {
+            model.select(index, via: direction)
+        } else {
+            model.edgeBump = EdgeBump(direction: direction)
+        }
     }
 
     /// ⌘⇧ + arrow: move the ring to the nearest control that way, in the same window. With

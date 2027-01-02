@@ -671,7 +671,7 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(read([button]).button(matching: original) == nil)
     }
 
-    @MainActor @Test func aTabAboveTheFirstRowIsPreviewedAndReachedWithoutScrolling() throws {
+    @MainActor @Test func arrowsCrossListBoundariesWithoutScrollingEvenMidwayThroughAList() throws {
         let geometry = PageGeometry(area: CGRect(x: 0, y: 0, width: 350, height: 400), scale: 1)
         let window = AXUIElementCreateApplication(1)
         let controller = Controller()
@@ -687,16 +687,15 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
             ]
             let page = Pages.build(reply, geometry, query: nil, pid: 1, window: window, appName: "Browser", rank: 0)
             model.show(page.items, selecting: 0)
-            if offset > 0 {
-                #expect(model.arrowPreviews[.up] == nil)
-            } else {
-                try #require(model.arrowPreviews[.up]?.target.pageID == 3)
-                controller.handle(.move(.up))
-                try #require(model.current?.target.pageID == 3)
-                try #require(model.arrowPreviews[.down]?.target.pageID == 2)
-                controller.handle(.move(.down))
-                #expect(model.current?.target.pageID == 2)
-            }
+            try #require(model.arrowPreviews[.up]?.target.pageID == 3)
+            controller.handle(.move(.up))
+            try #require(model.current?.target.pageID == 3)
+            try #require(model.arrowPreviews[.down]?.target.pageID == 2)
+            controller.handle(.move(.down))
+            #expect(model.current?.target.pageID == 2)
+            controller.handle(.move(.down, heldFor: 1.5))
+            #expect(model.edgeBump?.direction == .down)
+            #expect(model.current?.target.pageID == 2)
         }
     }
 
