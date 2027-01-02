@@ -33,13 +33,19 @@ final class Model {
     /// What the search covers: the window being worked in, or the whole screen.
     var scope: Search.Scope = .window { didSet { layoutBar() } }
     var query = "" { didSet { layoutBar() } }
+    var repeatButton: Target? { didSet { layoutBar() } }
     var mode: Mode = .search { didSet { layoutBar() } }
     /// Scroll mode, after Return: the arrow keys scroll the selected area instead of moving on.
     var locked = false
     /// What the empty bar says.
     var placeholder: String {
         switch mode {
-        case .search: return scope == .window ? "Find in this window" : "Find anywhere on screen"
+        case .search:
+            if let button = repeatButton {
+                let label = button.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                return label.isEmpty ? "Return to click again" : "Return to click “\(label)” again"
+            }
+            return scope == .window ? "Find in this window" : "Find anywhere on screen"
         case .windows: return "Choose a window to search"
         case .click: return "Move with the arrow keys"
         case .scroll: return locked ? "Scroll with the arrow keys" : "Choose an area to scroll"
@@ -59,11 +65,15 @@ final class Model {
     var message: String?
     var targets: [Shown] = []
     var selected = 0
-    /// A control reached with ⌘⇧ + arrow keys. It need not be a match; a plain arrow returns to them.
+    /// A control reached with ⌘⇧ + arrow keys. It need not be a match.
     var focus: Shown?
     var shakes = 0
+    var edgeBump: EdgeBump?
     /// Set once an arrow key moves the selection; until then, a better match arriving takes the lead.
     private var moved = false
+    /// Reversing the last arrow retraces the move even on an asymmetric layout.
+    /// Use stable IDs because search results can be reordered while typing.
+    private var lastStep: (from: Int, to: Int, direction: Nav.Direction)?
     private var nextID = 0
     /// The notch (or a sliver under the menu bar) the bubble grows out of.
     private(set) var home = CGRect.zero
@@ -121,7 +131,8 @@ final class Model {
     }
 
     /// Clear the query and results, ready for the next command.
-    func reset() {
+    func reset(repeating button: Target? = nil) {
+        repeatButton = button
         query = ""
         notice = nil
         message = nil
@@ -130,6 +141,8 @@ final class Model {
     }
 
     func clearResults() {
+        lastStep = nil
+        edgeBump = nil
         targets = []
         selected = 0
         focus = nil
@@ -141,15 +154,27 @@ final class Model {
     func show(_ found: [Target], selecting index: Int) {
         focus = nil
         var known: [ElementKey: Int] = [:]
-        for shown in targets { if let element = shown.target.element { known[ElementKey(element: element)] = shown.id } }
+        var page: [Int: Shown] = [:]
+        for shown in targets {
+            if let element = shown.target.element { known[ElementKey(element: element)] = shown.id }
+            else if let id = shown.target.pageID { page[id] = shown }
+        }
         targets = found.map { target in
             if let id = target.element.flatMap({ known.removeValue(forKey: ElementKey(element: $0)) }) {
                 return Shown(id: id, target: target)
+            }
+            // A delayed click-mode refresh can arrive between two arrow presses.
+            if let id = target.pageID, let previous = page.removeValue(forKey: id),
+               previous.target.pid == target.pid, previous.target.window == target.window,
+               previous.target.buttonDocument == target.buttonDocument,
+               previous.target.role == target.role, previous.target.label == target.label {
+                return Shown(id: previous.id, target: target)
             }
             defer { nextID += 1 }
             return Shown(id: nextID, target: target)
         }
         selected = index
+        if phase == .pressing || lastStep?.to != current?.id { lastStep = nil }
         moved = true
     }
 
@@ -188,26 +213,47 @@ final class Model {
     }
 
     /// Put the ring on a match.
-    func select(_ index: Int) {
+    func select(_ index: Int, via direction: Nav.Direction? = nil) {
         guard targets.indices.contains(index) else { return }
+        if let direction, let current {
+            lastStep = (current.id, targets[index].id, direction)
+        } else {
+            lastStep = nil
+        }
         moved = true
         focus = nil
         selected = index
     }
 
-    /// The match an arrow key leads to from the current one, nil at an edge. Menu commands have no
-    /// place of their own on screen, so they are left out.
+    /// Both the overlay and keyboard use this destination, including a reverse move.
     func neighbour(_ direction: Nav.Direction) -> Int? {
         guard let current else { return nil }
-        let placed = targets.indices.filter { targets[$0].target.kind != .menu }
+        let from = current.target.exposed ?? current.target.frame
+        if let lastStep, lastStep.to == current.id, lastStep.direction.opposite == direction,
+           let index = targets.firstIndex(where: { $0.id == lastStep.from }),
+           Nav.distances(from: from, direction, to: targets[index].target.exposed ?? targets[index].target.frame) != nil {
+            return index
+        }
+        let placed = targets.indices.filter { current.target.kind == .menu || targets[$0].target.kind != .menu }
         let frames = placed.map { targets[$0].target.exposed ?? targets[$0].target.frame }
-        return Nav.pick(from: current.target.exposed ?? current.target.frame, direction, among: frames)
-            .map { placed[$0] }
+        return Nav.pick(from: from, direction, among: frames).map { placed[$0] }
+    }
+
+    var arrowPreviews: [Nav.Direction: Shown] {
+        guard phase == .targeting, !locked, let current,
+              current.target.kind != .scroll || mode == .scroll else { return [:] }
+        var previews: [Nav.Direction: Shown] = [:]
+        for direction in Nav.Direction.allCases {
+            guard let index = neighbour(direction), targets[index].rect != current.rect else { continue }
+            previews[direction] = targets[index]
+        }
+        return previews
     }
 
     /// The next match in order, leaving any control reached with ⌘⇧ + arrows.
     func move(_ step: Int) {
         guard !targets.isEmpty else { return }
+        lastStep = nil
         moved = true
         if focus != nil {
             focus = nil
@@ -243,6 +289,7 @@ final class Model {
 
     /// ⌘⇧ + arrows, ⌥ + arrows: put the ring on any control or area.
     func land(on target: Target) {
+        lastStep = nil
         moved = true
         focus = Shown(id: nextID, target: target)
         nextID += 1
@@ -316,14 +363,15 @@ struct ScreenOverlay: View {
                 Marks(rects: model.targets.compactMap { shown in
                     guard shown.id != model.current?.id, shown.rect.intersects(screen) else { return nil }
                     return local(shown.rect)
-                }, active: model.highlight.map(local))
+                }, active: model.highlight.map(local),
+                   destinations: model.arrowPreviews.mapValues { local($0.rect) })
                 .equatable()
                 .transition(.opacity)
             }
             if let box = model.highlight, let current = model.current {
                 if box.intersects(screen) {
                     Highlight(rect: local(box), sample: current.target.exposed ?? current.target.frame,
-                              pressing: model.phase == .pressing)
+                              pressing: model.phase == .pressing, edgeBump: model.edgeBump)
                         .transition(.opacity)
                 }
                 let anchor = current.windowAnchor ?? CGPoint(x: current.rect.midX, y: current.rect.midY)

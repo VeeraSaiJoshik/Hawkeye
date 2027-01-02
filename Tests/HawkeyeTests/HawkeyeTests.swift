@@ -230,7 +230,43 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
         #expect(Nav.pick(from: middle, .up, among: grid) == 1)
     }
 
-    @Test func directionsFilterBeforeComparingEuclideanDistance() {
+    @Test func arrowsReachWideTabsBeforeControlsBeyondThem() {
+        let options = CGRect(x: 1291, y: 341, width: 28, height: 28)
+        let tab = CGRect(x: 1192, y: 299, width: 130, height: 34)
+        let filter = CGRect(x: 1280, y: 261, width: 28, height: 28)
+        #expect(Nav.pick(from: options, .up, among: [filter, tab]) == 1)
+        #expect(Nav.pick(from: options, .up, among: [filter, tab.offsetBy(dx: -25, dy: 0)]) == 0)
+
+        // The same geometry applies when moving sideways along a toolbar.
+        func transpose(_ r: CGRect) -> CGRect {
+            CGRect(x: r.minY, y: r.minX, width: r.height, height: r.width)
+        }
+        #expect(Nav.pick(from: transpose(options), .left, among: [filter, tab].map(transpose)) == 1)
+    }
+
+    @Test func arrowsRequireThirtyPercentOfTheDestinationBeyondTheEdge() {
+        let source = CGRect(x: 0, y: 0, width: 100, height: 100)
+        for direction in Nav.Direction.allCases {
+            func candidate(beyond: CGFloat, length: CGFloat = 50, offset: CGFloat = 0) -> CGRect {
+                let start = direction == .left || direction == .up ? -beyond : 100 + beyond - length
+                if direction == .left || direction == .right {
+                    return CGRect(x: start, y: 40 + offset, width: length, height: 20)
+                }
+                return CGRect(x: 40 + offset, y: start, width: 20, height: length)
+            }
+            let almost = candidate(beyond: 14.99)
+            let exact = candidate(beyond: 15)
+            #expect(Nav.pick(from: source, direction, among: [almost]) == nil)
+            #expect(Nav.pick(from: source, direction, among: [almost, exact]) == 1)
+            // Both source edges are covered on the movement axis, even though
+            // the destination is in a different row or column.
+            let spanning = candidate(beyond: 160, length: 270, offset: 65)
+            let sharedEdge = candidate(beyond: 160, length: 260, offset: 65)
+            #expect(Nav.pick(from: source, direction, among: [spanning, sharedEdge]) == nil)
+        }
+    }
+
+    @Test func directionsFilterBeforeDiscountingThePerpendicularDistance() {
         let origin = CGRect(x: 0, y: 0, width: 20, height: 20)
         for direction in Nav.Direction.allCases {
             func item(_ forward: CGFloat, _ sideways: CGFloat) -> CGRect {
@@ -241,18 +277,147 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
                 case .down: return origin.offsetBy(dx: sideways, dy: forward)
                 }
             }
-            let choices = [origin, item(300, 0), item(20, 21), item(50, 48), item(60, -25)]
-            // The last center is 65 points away. The one 50 points ahead is farther,
-            // and the close one at (20, 21) is outside the sector.
-            #expect(Nav.pick(from: origin, direction, among: choices) == 4)
-            #expect(Nav.links(choices)[0][direction.rawValue] == 4)
+            let choices = [origin, item(300, 1), item(20, 21), item(50, 48), item(60, -25)]
+            // The 0.8 weight puts (50, 48) just ahead of (60, -25), while the
+            // closer (20, 21) is still outside the original sector.
+            #expect(Nav.pick(from: origin, direction, among: choices) == 3)
+            #expect(Nav.links(choices)[0][direction.rawValue] == 3)
             #expect(Nav.pick(from: origin, direction, among: [item(30, -30)]) == 0)
             #expect(Nav.pick(from: origin, direction, among: [item(20, -21), item(-30, 0)]) == nil)
-            #expect(Nav.pick(from: origin, direction, among: [item(40, 30), item(50, 0)]) == 1)
+            #expect(Nav.pick(from: origin, direction, among: [item(40, 37.5), item(50, 0)]) == 1)
+            #expect(Nav.pick(from: origin, direction, among: [item(30, 100), item(70, 74)]) == nil)
+
+            // A much closer diagonal loses to the first center on the same axis,
+            // regardless of the order or dimensions of the aligned controls.
+            let row = [origin, item(25, 4), item(300, 0), item(130, 0).insetBy(dx: -6, dy: 3), item(-30, 0)]
+            #expect(Nav.pick(from: origin, direction, among: row) == 3)
+            #expect(Nav.links(row)[0][direction.rawValue] == 3)
         }
         #expect(Nav.pick(from: grid[0], .down, among: [CGRect(x: -10, y: -10, width: 300, height: 40)]) == nil)
         #expect(Nav.links(grid)[4] == [1, 7, 3, 5])
         #expect(Nav.links(grid)[0] == [nil, 3, nil, 1])
+    }
+
+    @Test func blockedArrowsStretchTheLeadingRimThenReturnToTheButton() {
+        let button = CGRect(x: 80, y: 110, width: 36, height: 32)
+        for direction in Nav.Direction.allCases {
+            let bump = EdgeBump(direction: direction)
+            let pulled = bump.frame(button, at: bump.start + 0.08)
+            switch direction {
+            case .right: #expect(abs(pulled.minX - button.minX) < 0.001 && pulled.maxX > button.maxX)
+            case .left:  #expect(abs(pulled.maxX - button.maxX) < 0.001 && pulled.minX < button.minX)
+            case .down:  #expect(abs(pulled.minY - button.minY) < 0.001 && pulled.maxY > button.maxY)
+            case .up:    #expect(abs(pulled.maxY - button.maxY) < 0.001 && pulled.minY < button.minY)
+            }
+            #expect(bump.frame(button, at: bump.start + 0.3) == button)
+        }
+    }
+
+    @MainActor @Test func reversingAnArrowReturnsToThePreviousControlWhileItIsStillPresent() {
+        let controller = Controller()
+        let model = controller.model
+        func button(_ id: Int, _ x: CGFloat, _ y: CGFloat) -> Target {
+            Target(element: nil, window: nil, pid: 1, appName: "Test", label: "Button", role: "AXButton",
+                   frame: CGRect(x: x, y: y, width: 20, height: 20), rank: 0, quality: 0,
+                   pageID: id, buttonDocument: "page")
+        }
+        let a = button(1, 0, 0), b = button(2, 100, 40), c = button(3, 25, 40)
+        model.mode = .click
+        model.show([a, b, c], selecting: 1)
+        model.phase = .targeting
+        #expect(model.neighbour(.left) == 2) // C shares B's row but lies outside A's right sector.
+        model.select(0)
+        controller.handle(.move(.right))
+        #expect(model.current?.target.pageID == 2)
+        model.show([c, a, b], selecting: 2) // A delayed refresh changed the result order.
+        #expect(model.neighbour(.left) == 1)
+        #expect(model.arrowPreviews[.left]?.target.pageID == 1)
+        controller.handle(.move(.left))
+        #expect(model.current?.target.pageID == 1)
+        controller.handle(.move(.right))
+        model.show([c, b], selecting: 1)
+        #expect(model.neighbour(.left) == 0)
+        #expect(model.arrowPreviews[.left]?.target.pageID == 3)
+    }
+
+    @MainActor @Test func aReverseMoveMustStillClearTheNewEdge() {
+        let controller = Controller()
+        let model = controller.model
+        let frames = [CGRect(x: 0, y: 0, width: 100, height: 40), CGRect(x: 10, y: 0, width: 140, height: 40)]
+        model.show(frames.map {
+            Target(element: nil, window: nil, pid: 1, appName: "Test", label: "", role: "AXButton",
+                   frame: $0, rank: 0, quality: 0)
+        }, selecting: 0)
+        model.phase = .targeting
+        controller.handle(.move(.right))
+        #expect(model.selected == 1)
+        #expect(model.arrowPreviews[.left] == nil)
+        controller.handle(.move(.left))
+        #expect(model.selected == 1)
+        #expect(model.edgeBump?.direction == .left)
+    }
+
+    @MainActor @Test func previewsMatchArrowLandingsAndStopAtTheEdge() {
+        let controller = Controller()
+        let model = controller.model
+        model.mode = .click
+        model.show(grid.map {
+            Target(element: nil, window: nil, pid: 1, appName: "Grid", label: "", role: "AXButton",
+                   frame: $0, rank: 0, quality: 0)
+        }, selecting: 4)
+        model.phase = .targeting
+        let previews = model.arrowPreviews
+        #expect(previews.count == 4)
+        for direction in Nav.Direction.allCases {
+            model.select(4)
+            controller.handle(.move(direction))
+            #expect(model.current?.id == previews[direction]?.id)
+            #expect(model.arrowPreviews[direction] == nil)
+        }
+        model.phase = .pressing
+        #expect(model.arrowPreviews.isEmpty)
+    }
+
+    @MainActor @Test func leftStaysOnTheChatRowAndUpReachesTheHigherHeader() {
+        let controller = Controller()
+        let model = controller.model
+        func close(_ x: CGFloat, _ y: CGFloat, kind: Target.Kind = .control) -> Target {
+            Target(element: nil, window: nil, pid: 1, appName: "Browser", label: "Close", role: "AXButton",
+                   frame: CGRect(x: x - 6, y: y - 6, width: 12, height: 12), rank: 0, quality: 0, kind: kind)
+        }
+        // Two minimized chats along the bottom, one open chat with its close button above-left.
+        model.show([close(323, 153), close(415, 411), close(508, 411), close(46, 7, kind: .menu)], selecting: 2)
+        model.phase = .targeting
+        controller.handle(.move(.right))
+        #expect(model.selected == 2)
+        #expect(model.edgeBump?.direction == .right)
+        controller.handle(.move(.left))
+        #expect(model.selected == 1)
+        #expect(model.arrowPreviews[.left] == nil)
+        #expect(model.arrowPreviews[.up]?.id == model.targets[0].id)
+        controller.handle(.move(.left))
+        #expect(model.selected == 1)
+        #expect(model.edgeBump?.direction == .left)
+        controller.handle(.move(.up))
+        #expect(model.selected == 0)
+        controller.handle(.cycle(-1))
+        #expect(model.selected == 3)
+    }
+
+    @MainActor @Test func holdingReturnOrKeypadEnterDoesNotRepeatClicks() throws {
+        let tap = KeyTap()
+        tap.capturing = true
+        var commands: [KeyCommand] = []
+        tap.onCommand = { commands.append($0) }
+        for key in [CGKeyCode(36), CGKeyCode(76)] {
+            let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true))
+            event.flags = []
+            #expect(tap.receive(.keyDown, event) == nil)
+            event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+            #expect(tap.receive(.keyDown, event) == nil)
+            #expect(tap.receive(.keyUp, event) == nil)
+        }
+        #expect(commands == [.submit, .submit])
     }
 
     @MainActor @Test func tabReachesCoincidentControlsWithoutChangingArrowDirections() throws {
@@ -531,6 +696,55 @@ private func run(_ inputs: [DoubleTap.Input], _ gesture: DoubleTap.Gesture = .do
 }
 
 @Suite struct PageReaderTests {
+    @Test func repeatFollowsTheSameButtonButRejectsReusedIDsAndDisabledButtons() throws {
+        let geometry = PageGeometry(area: CGRect(x: 0, y: 0, width: 600, height: 400), scale: 1)
+        let window = AXUIElementCreateApplication(1)
+        func read(_ items: [[String: Any]]) -> PageRead {
+            Pages.build(["items": items], geometry, query: nil, pid: 1, window: window, appName: "Browser", rank: 0)
+        }
+        var button: [String: Any] = ["role": "AXButton", "id": 1, "buttonDocument": "first",
+                                     "shown": ["x": 10, "y": 20, "w": 100, "h": 40]]
+        let original = try #require(read([button]).items.first)
+        button["shown"] = ["x": 110, "y": 20, "w": 100, "h": 40]
+        button["at"] = [0.2, 0.25]
+        #expect(read([button]).button(matching: original)?.clickPoint == CGPoint(x: 130, y: 30))
+        button["id"] = 2
+        #expect(read([button]).button(matching: original) == nil)
+        button["id"] = 1
+        button["buttonDocument"] = "second"
+        #expect(read([button]).button(matching: original) == nil)
+        button["buttonDocument"] = nil
+        #expect(read([button]).button(matching: original) == nil)
+    }
+
+    @MainActor @Test func arrowsCrossListBoundariesWithoutScrollingEvenMidwayThroughAList() throws {
+        let geometry = PageGeometry(area: CGRect(x: 0, y: 0, width: 350, height: 400), scale: 1)
+        let window = AXUIElementCreateApplication(1)
+        let controller = Controller()
+        let model = controller.model
+        model.mode = .click
+        model.phase = .targeting
+        for offset in [80, 0] {
+            let reply: [String: Any] = [
+                "areas": [["id": 1, "top": offset, "max": 800, "frame": ["x": 0, "y": 80, "w": 350, "h": 320]]],
+                "items": [["id": 2, "role": "AXButton", "shown": ["x": 291, "y": 91, "w": 28, "h": 28], "scroller": 1],
+                          ["id": 3, "role": "AXRadioButton", "shown": ["x": 192, "y": 49, "w": 130, "h": 34]],
+                          ["id": 4, "role": "AXButton", "shown": ["x": 280, "y": 11, "w": 28, "h": 28]]]
+            ]
+            let page = Pages.build(reply, geometry, query: nil, pid: 1, window: window, appName: "Browser", rank: 0)
+            model.show(page.items, selecting: 0)
+            try #require(model.arrowPreviews[.up]?.target.pageID == 3)
+            controller.handle(.move(.up))
+            try #require(model.current?.target.pageID == 3)
+            try #require(model.arrowPreviews[.down]?.target.pageID == 2)
+            controller.handle(.move(.down))
+            #expect(model.current?.target.pageID == 2)
+            controller.handle(.move(.down, heldFor: 1.5))
+            #expect(model.edgeBump?.direction == .down)
+            #expect(model.current?.target.pageID == 2)
+        }
+    }
+
     @Test func emptyOrPartialDocumentsLeaveMissingTargetsToAccessibility() {
         let geometry = PageGeometry(area: CGRect(x: 0, y: 0, width: 600, height: 400), scale: 1)
         let window = AXUIElementCreateApplication(1)

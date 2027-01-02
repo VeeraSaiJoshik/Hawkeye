@@ -340,7 +340,8 @@ final class KeyTap {
         eaten.insert(code)
         switch code {
         case 53: onCommand(.escape)                          // esc
-        case 36, 76: onCommand(.submit)                      // return, enter
+        case 36, 76: // One submit per physical Return or keypad Enter press.
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { onCommand(.submit) }
         case 51: onCommand(option ? .clear : .backspace)     // delete
         default:
             if let text = NSEvent(cgEvent: event)?.characters,

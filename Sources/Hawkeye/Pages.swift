@@ -17,6 +17,11 @@ struct PageRead {
     /// Where elements asked for with `frames` are now, nil for those gone.
     var frames: [Int: CGRect?] = [:]
 
+    func button(matching original: Target) -> Target? {
+        guard let document = original.buttonDocument, let id = original.pageID else { return nil }
+        return items.first { $0.canRepeatClick && $0.buttonDocument == document && $0.pageID == id }
+    }
+
     /// A loading shell can answer with a viewport but no controls. A scroll box
     /// alone must not hide buttons (or vice versa) from the Accessibility walk.
     func replacesAX(scrolling: Bool = false) -> Bool {
@@ -151,6 +156,7 @@ enum Pages {
                            label: item["label"] as? String ?? "", role: role, frame: frame, rank: rank,
                            quality: 0, kind: kind)
             t.pageID = (item["id"] as? NSNumber)?.intValue
+            t.buttonDocument = item["buttonDocument"] as? String
             if let at = item["at"] as? [NSNumber], at.count == 2 {
                 t.at = CGPoint(x: at[0].doubleValue, y: at[1].doubleValue)
             }

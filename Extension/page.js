@@ -31,6 +31,12 @@ export function read(op, args = {}) {
     const el = state.refs.get(id)?.deref();
     return el && el.isConnected ? el : null;
   }
+  // Numeric element IDs start over on navigation and in each tab. Only an
+  // enabled button in the original document can be used for another click.
+  function buttonDocument(el, role) {
+    if (role !== "AXButton" || el.matches(':disabled, [aria-disabled="true" i]')) return;
+    return state.documentID ??= crypto.getRandomValues(new Uint32Array(4)).join("-");
+  }
 
   // ---- geometry ----
   const rect = (x, y, w, h) => ({ x, y, w, h });
@@ -269,6 +275,7 @@ export function read(op, args = {}) {
       if (!at) continue;
       const box = scrollerOf(c.el) || (pageScrolls(c.d).y ? (c.d.doc.scrollingElement || c.d.doc.documentElement) : null);
       items.push({ id: idOf(c.el), role: c.k.role, label: label(c.el), frame: round(c.r), shown: round(c.shown),
+                   buttonDocument: buttonDocument(c.el, c.k.role),
                    at: at[0] === 0.5 && at[1] === 0.5 ? undefined : at,
                    weak: !c.k.strong || undefined, scroller: box ? idOf(box) : undefined });
     }
@@ -313,6 +320,7 @@ export function read(op, args = {}) {
       const px = shownHit.x + shownHit.w * seenAt[0], py = shownHit.y + shownHit.h * seenAt[1];
       const at = [Math.round((px - shown.x) / shown.w * 1000) / 1000, Math.round((py - shown.y) / shown.h * 1000) / 1000];
       matches.push({ id: target ? idOf(target) : undefined, role: around ? around.k.role : "AXStaticText",
+                     buttonDocument: target ? buttonDocument(target, around.k.role) : undefined,
                      label: (target && label(target)) || clean(text), text: clean(text), tier,
                      frame: round(shown), at });
     };

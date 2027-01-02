@@ -8,6 +8,9 @@ import ApplicationServices
 /// locks onto it, and then the arrows scroll it. A triple tap of ⌘ highlights every clickable
 /// element: arrows move, Return clicks, and it stays open for the next one.
 final class Controller {
+    static let continuousClickingKey = "continuousClicking"
+    private var continuousClicking: Bool { UserDefaults.standard.bool(forKey: Self.continuousClickingKey) }
+    private var repeatPress: Task<Void, Never>?
     var onWillOpen: (() -> Void)?
     let tap = KeyTap()
     let model = Model()
@@ -20,6 +23,7 @@ final class Controller {
     /// Every visible control of the window the arrows are moving in, fetched on the first arrow.
     private var navWindow: AXUIElement?
     private var navItems: [Target] = []
+    private var lastControlStep: (from: Target, to: Int, direction: Nav.Direction)?
     private var navLoading = false
     private var reframing: DispatchWorkItem?
     /// The front window's scrollable areas, fetched on the first ⌥←/→. Kept across scrolls
@@ -31,8 +35,6 @@ final class Controller {
     /// Counts requests for a window's scrollable areas or clickable elements, so a late answer is dropped.
     private var collecting = 0
     private var refreshing: DispatchWorkItem?
-    /// True while an arrow key at the edge of the page scrolls it to find more.
-    private var reaching = false
     /// ⌃⌘ + arrow presses waiting for the window before them to come forward.
     private var focusQueue: [Nav.Direction] = []
     private var focusing = false
@@ -54,7 +56,8 @@ final class Controller {
         tap.choosingWindow = { [weak self] in self?.model.mode == .windows }
         tap.takesArrows = { [weak self] in
             guard let self else { return false }
-            return self.model.phase == .targeting || self.model.mode != .search
+            return self.model.mode != .search || self.model.searching
+                || self.model.phase == .targeting || self.model.phase == .pressing
         }
     }
 
@@ -197,7 +200,7 @@ final class Controller {
             guard let self else { return }
             if self.windowPeek.wanted { self.windowPeek.show(map) }
             guard let target = map.next(direction) else {
-                self.windowPeek.bump()
+                self.windowPeek.bump(direction)
                 return self.focusNext() // nothing that way
             }
             // Off the main thread: bringing an app forward waits on the main queue.
@@ -316,9 +319,9 @@ final class Controller {
         if found.count == 1 { lockArea() } // nothing to choose between
     }
 
-    /// Highlight every clickable element. The ring stays on `current` if it is still there, else
+    /// Highlight every clickable element. The ring stays on the selection if it is still there, else
     /// goes to what is nearest to it; at first, to the focused control or the mouse pointer.
-    private func collectClickables(keeping current: Target? = nil, initial: Bool = false) {
+    private func collectClickables(initial: Bool = false) {
         collecting += 1
         let token = collecting
         search.frontControls { [weak self] _, bounds, focused, items in
@@ -338,6 +341,8 @@ final class Controller {
             self.model.message = nil
             let mouse = CGEvent(source: nil)?.location ?? .zero
             let pointer = CGRect(origin: bounds.contains(mouse) ? mouse : CGPoint(x: bounds.midX, y: bounds.midY), size: .zero)
+            // A key may have moved the selection while the refresh was in flight.
+            let current = initial ? nil : self.model.current?.target
             let same = current?.element.flatMap { element in
                 items.firstIndex { $0.element.map { CFEqual($0, element) } ?? false }
             } ?? current?.pageID.flatMap { id in items.firstIndex { $0.pageID == id } }
@@ -358,50 +363,12 @@ final class Controller {
     /// Look again shortly: the page scrolled, or a click may have changed what is there.
     private func refreshClickables(after delay: TimeInterval) {
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.isOpen, self.model.mode == .click, !self.reaching else { return }
-            self.collectClickables(keeping: self.model.current?.target)
+            guard let self, self.isOpen, self.model.mode == .click else { return }
+            self.collectClickables()
         }
         refreshing?.cancel()
         refreshing = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    /// ↑/↓ among the clickable elements, where the next one that way would leave the scrolling page
-    /// or list (or there is none): scroll it half a page first, and go on to what comes into view.
-    /// If it was already at its end, go to `next`.
-    private func reach(_ direction: Nav.Direction, else next: Int?) {
-        guard let current = model.current?.target, current.element != nil || current.pageID != nil else { return }
-        reaching = true
-        let saved = CGEvent(source: nil)?.location
-        let distance = (current.scroller?.height ?? 800) / 2 * (direction == .down ? -1 : 1)
-        let visible = current.scroller.map { $0.intersection(current.frame) } ?? current.frame
-        let spot = visible.isNull ? current.frame : visible
-        // Scrolling goes to what is under the pointer; it is put back afterwards.
-        CGWarpMouseCursorPosition(CGPoint(x: spot.midX, y: spot.midY))
-        CGAssociateMouseAndMouseCursorPosition(1)
-        wheel(at: CGPoint(x: spot.midX, y: spot.midY), by: Int32(distance / 8), sideways: false, times: 8)
-        collecting += 1
-        let token = collecting
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.search.frontControls(following: current) { [weak self] _, _, frame, items in
-                guard let self else { return }
-                self.reaching = false
-                if let saved {
-                    CGWarpMouseCursorPosition(saved)
-                    CGAssociateMouseAndMouseCursorPosition(1)
-                }
-                guard self.collecting == token, self.model.mode == .click, self.model.phase == .targeting else { return }
-                if let frame, abs(frame.minY - current.frame.minY) < 2 {
-                    if let next { self.model.select(next) } else { self.model.shakes += 1 }
-                    return
-                }
-                guard !items.isEmpty else { return }
-                // A list may recycle a row that scrolled out: then go by how far it scrolled.
-                let from = frame ?? current.frame.offsetBy(dx: 0, dy: distance)
-                self.model.show(items, selecting: Nav.pick(from: from, direction, among: items.map(\.frame))
-                    ?? Self.nearest(to: from, among: items))
-            }
-        }
     }
 
     /// Return on an area: from here the arrow keys scroll it, and so does the trackpad.
@@ -413,6 +380,7 @@ final class Controller {
 
     /// Drop the results and go back to the query bar.
     private func clearSearch() {
+        forgetButton()
         cancelScrollProbe()
         cancelWindowSelection()
         cancelTextPress()
@@ -433,6 +401,7 @@ final class Controller {
     }
 
     func handle(_ command: KeyCommand) {
+        if command != .submit { forgetButton() }
         if case .appArrow(let direction) = command {
             scrolled()
             detectScroll(direction)
@@ -441,7 +410,7 @@ final class Controller {
         cancelScrollProbe()
         if case .cycle(let step) = command {
             // Co-located or nested controls may never be the nearest in a sector.
-            if model.phase == .targeting && !model.locked && !reaching { model.move(step) }
+            if model.phase == .targeting && !model.locked { model.move(step) }
             return
         }
         if model.mode == .click, model.searching, case .move(let direction, let heldFor) = command {
@@ -487,6 +456,11 @@ final class Controller {
             if !model.locked { lockArea() }
         case (.targeting, .submit):
             if selectedArea != nil { model.shakes += 1 } else { pressSelected() } // areas aren't clicked
+        case (.pressing, .submit) where model.repeatButton != nil:
+            // A second tap can arrive before the first press animation finishes.
+            model.reset(repeating: model.repeatButton)
+            model.phase = .typing
+            submit()
         case (.pressing, .type(let text)):
             // Already typing the next command while the press animates.
             refreshing?.cancel()
@@ -538,7 +512,8 @@ final class Controller {
 
     func submit() {
         let query = model.query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return }
+        guard !query.isEmpty else { return repeatClick() }
+        forgetButton()
         model.clearResults()
         forgetControls()
         areas = []
@@ -562,6 +537,36 @@ final class Controller {
         })
     }
 
+    private func forgetButton() {
+        repeatPress?.cancel()
+        repeatPress = nil
+        if model.repeatButton != nil { model.repeatButton = nil }
+    }
+
+    private func repeatClick() {
+        guard model.mode == .search, model.phase == .typing, !model.searching,
+              let button = model.repeatButton, repeatPress == nil else { return }
+        guard continuousClicking else { return forgetButton() }
+        repeatPress = Task { @MainActor [weak self] in
+            let pressed = await Presser.repeatClick(button)
+            guard let self, !Task.isCancelled else { return }
+            self.repeatPress = nil
+            guard let pressed else {
+                self.model.repeatButton = nil
+                self.model.message = "Button unavailable"
+                self.model.shakes += 1
+                return
+            }
+            self.search.invalidateOCR()
+            self.forgetControls()
+            self.areas = []
+            self.model.repeatButton = pressed
+            self.model.land(on: pressed)
+            self.model.phase = .pressing
+            self.resetAfterPress()
+        }
+    }
+
     private static let takesOver = Walker.textRoles.union(["AXPopUpButton", "AXMenuButton"])
 
     /// Press, pulse the ring, then fly back to the notch for the next command. Keys stay
@@ -583,7 +588,7 @@ final class Controller {
                 self.textPress = nil
                 guard self.model.phase == .pressing, self.model.current?.id == shown.id else { return }
                 if pressed {
-                    self.resetAfterPress(shown.id)
+                    self.resetAfterPress()
                 } else {
                     self.clearSearch()
                     self.model.message = "Text changed · Return to search again"
@@ -594,6 +599,9 @@ final class Controller {
             return
         }
         Presser.press(target)
+        if model.mode == .search && target.canRepeatClick && continuousClicking {
+            model.repeatButton = target
+        }
         if model.mode == .click {
             if Self.takesOver.contains(target.role) {
                 // Typing, or a menu's own arrow keys, come next: they belong to the app.
@@ -610,7 +618,7 @@ final class Controller {
             }
             return
         }
-        resetAfterPress(shown.id)
+        resetAfterPress()
     }
 
     private func cancelTextPress() {
@@ -618,54 +626,37 @@ final class Controller {
         textPress = nil
     }
 
-    private func resetAfterPress(_ id: Int) {
+    private func resetAfterPress() {
+        guard let id = model.current?.id else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self, self.model.phase == .pressing, self.model.current?.id == id else { return }
-            self.model.reset()
+            self.model.reset(repeating: self.model.repeatButton)
             self.model.phase = .typing
             self.prepareScrollProbe()
             self.search.prepareOCR(self.model.scope)
         }
     }
 
-    /// A plain arrow key: the nearest highlighted match that way. Menu commands have no place of
-    /// their own on screen: they follow past the edge of the matches, one after the other, and
-    /// lead back to the best match. On a scrollable area, scroll it.
+    /// Keep arrows spatial. Tab can still reach commands with no position of their own.
     private func move(_ direction: Nav.Direction, heldFor: TimeInterval = 0) {
-        guard model.phase == .targeting, let current = model.current else { return }
+        guard model.phase == .targeting, model.current != nil else { return }
         if selectedArea != nil { return scroll(direction, heldFor: heldFor) }
-        if model.mode == .click {
-            guard !reaching else { return }
-            let next = model.neighbour(direction)
-            let leaves = next.map { i in
-                let frame = model.targets[i].target.frame
-                return current.target.scroller.map { !$0.contains(CGPoint(x: frame.midX, y: frame.midY)) } ?? false
-            } ?? true
-            if leaves && (direction == .up || direction == .down) { return reach(direction, else: next) }
-            if let next { model.select(next) } else { model.shakes += 1 }
-            return
-        }
-        if current.target.kind == .menu {
-            model.move(direction == .down || direction == .right ? 1 : -1) // menus sort last, so this wraps to the best match
-        } else if let i = model.neighbour(direction) ?? model.targets.firstIndex(where: { $0.target.kind == .menu }) {
-            model.select(i)
-        } else if model.focus != nil {
-            model.move(1) // back to the match the ⌘⇧ arrows started from
+        if let index = model.neighbour(direction) {
+            model.select(index, via: direction)
         } else {
-            model.shakes += 1 // nothing further that way
+            model.edgeBump = EdgeBump(direction: direction)
         }
     }
 
     /// ⌘⇧ + arrow: move the ring to the nearest control that way, in the same window. With
     /// nothing selected yet (the query bubble is up), start in the front app's window, from its
-    /// focused control, else the mouse pointer, else a corner. Menu commands have no window, so
-    /// there the arrows step through the matches instead.
+    /// focused control, else the mouse pointer, else a corner. For menu commands
+    /// use the positions of the matching menu titles.
     private func step(_ direction: Nav.Direction) {
         guard model.phase == .typing || model.phase == .targeting else { return }
         if model.phase == .targeting, let from = model.current?.target {
             guard from.kind != .menu, let window = from.window else {
-                model.move(direction == .down || direction == .right ? 1 : -1)
-                return
+                return move(direction)
             }
             // From a scrollable area, start at its edge, so the arrows move to the controls inside it.
             let start = from.kind == .scroll ? Self.corner(of: from.frame, for: direction) : from.frame
@@ -829,11 +820,22 @@ final class Controller {
     }
 
     private func land(_ direction: Nav.Direction, from: CGRect) {
-        guard let i = Nav.pick(from: from, direction, among: navItems.map(\.frame)) else {
-            model.shakes += 1 // nothing further that way
+        let previous = model.current?.target
+        let destination: Target
+        if let step = lastControlStep, step.to == model.current?.id, step.direction.opposite == direction,
+           Nav.distances(from: from, direction, to: step.from.frame) != nil {
+            destination = step.from
+        } else if let i = Nav.pick(from: from, direction, among: navItems.map(\.frame)) {
+            destination = navItems[i]
+        } else {
+            if model.current != nil { model.edgeBump = EdgeBump(direction: direction) }
+            else { model.shakes += 1 }
             return
         }
-        model.land(on: navItems[i])
+        model.land(on: destination)
+        if let previous, previous.kind != .scroll, let id = model.current?.id {
+            lastControlStep = (previous, id, direction)
+        } else { lastControlStep = nil }
         model.phase = .targeting
     }
 
@@ -875,12 +877,14 @@ final class Controller {
     }
 
     private func forgetControls() {
+        lastControlStep = nil
         navWindow = nil
         navItems = []
     }
 
     func close() {
         guard model.phase != .hidden else { return }
+        forgetButton()
         refreshing?.cancel()
         cancelScrollProbe()
         areas = []

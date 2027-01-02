@@ -13,13 +13,19 @@ Press any button on screen from the keyboard.
 2. **Type a word** and press **Return**, e.g. `save`.
 3. A glass highlight surrounds the match **Return** will press. Its name and position in the
    results appear near the top of the display, moving to the bottom if the control is in the way.
-   The **arrow keys** move between the matches: to the nearest one that
-   way, and past the edge on to the menu bar commands. **Tab** and **⇧Tab** cycle through
-   all highlighted targets in order, including overlapping controls.
-   **⌘⇧ + arrow keys** move the ring to the nearest clickable control in that direction (any
+   **Left and Right** prefer the next match in the same row. **Up and Down** prefer
+   the next match in the same column. Faint blue highlights
+   preview the available destinations. A soft blue line leaves each side of the glass
+   toward the matching arrow’s destination when there’s space. At an edge the glass
+   stretches toward the arrow and springs back, keeping the same selection. Pressing
+   the opposite arrow returns to the previous control when it still qualifies in that direction.
+   **Tab** and **⇧Tab** cycle through all results, including overlapping controls and
+   menu bar commands.
+   **⌘⇧ + arrow keys** use the same alignment preference across clickable controls (any
    button, link, field or row in the same window, web page or app). They work from a match, and
    also straight from the query bubble, before searching: then they start from the app's focused
-   control, else the mouse pointer, else the window's corner. A plain arrow returns to the matches.
+   control, else the mouse pointer, else the window's corner. Use a plain arrow to move to a
+   match in that direction, or **Tab** to return to the matches.
 
    **Scroll with an arrow** while the search bubble is open and nothing is highlighted.
    The first press goes to the app. If Hawkeye sees one area scroll that way, it highlights
@@ -52,6 +58,10 @@ Press any button on screen from the keyboard.
 4. **Return** presses the selected match, and the bubble flies back to the notch for the next
    command. Hawkeye stays open, chaining commands, until **Esc** (or another double tap of ⌘).
    A mouse click or a ⌘ shortcut also closes it. **Delete** or typing goes back to the query.
+5. To repeat a button click, turn on **Continuous Clicking** in **Settings** (off by default).
+   After clicking a button, press **Return** again with the search empty. Each tap clicks once
+   while the same button is visible in the focused window. Typing, navigating, scrolling or
+   leaving Hawkeye clears the shortcut.
 
 ## Arrow keys: click anything, scroll anything
 
@@ -61,7 +71,8 @@ starts a normal search, and a mouse click or a ⌘ shortcut closes Hawkeye.
 - **Triple tap ⌘** shows clickable controls with dotted outlines. **Arrow keys** move the glass highlight,
   **Return** clicks, **Esc** closes. It stays open after a click and looks again at what changed,
   except after a text field or a pop-up menu, where the keys go to the app.
-  - ↑/↓ at the edge of a page or list scroll it and carry on with what comes into view.
+  - Arrows only navigate visible controls. At an edge, the glass springs back and the
+    page stays put. To scroll, use the trackpad, mouse wheel or **⌃⌘S**.
   - The highlight starts on the focused control, else nearest the mouse pointer.
     Its white outline surrounds a glass rim tinted by the selected item. Tiny bubbles
     drift outward as the highlight lands.
@@ -259,10 +270,15 @@ swift test                                  # double-tap detector, matching, OCR
   substring. The window list and AX hit tests are fresh for each search. A word on a button, link
   or row can resolve to the control, promoting an icon match to visible text. Scrolling, changing
   scope or mode, pressing a target and closing the overlay invalidate the OCR cache.
-- **Arrow navigation** (`Nav` in `Search.swift`) uses two diagonals through the current
-  center to define a 90° sector for each direction. The nearest center by Euclidean distance
-  wins inside that sector. A center exactly on a diagonal qualifies for both adjacent arrows.
-  **⌘⇧ arrows** use the same rule across all visible controls in the window.
+- **Arrow navigation** (`Nav` in `Search.swift`) requires at least 30% of the destination’s
+  width (←/→) or height (↑/↓) to extend beyond the selected edge. The destination cannot
+  span both edges of the selection on that axis. Its center must lie in the arrow’s 90°
+  sector unless a line parallel to the arrow through either center crosses the other control.
+  This lets Up reach a wide tab above a small button. A control far above and slightly
+  left of the button is reachable with Up. Left stays put if nothing qualifies.
+  Among eligible controls, Hawkeye prefers a direct return, then the next center in the
+  same row or column. Otherwise it uses Euclidean distance with a 0.8 weight on the
+  perpendicular offset. **⌘⇧ arrows** use the same rules across visible controls in the window.
 - **Clickable elements** (`Walker.controls`): known control roles and list rows, plus anything
   that says it can be pressed or opened (`AXPress`, `AXOpen`): chats in Messages, icons in
   Finder, web elements with a click handler. Page-sized ones are left out, as web apps often put

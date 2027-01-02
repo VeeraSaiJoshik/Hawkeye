@@ -1,18 +1,21 @@
 import SwiftUI
 
-/// Only the drawing is trimmed. Every original target remains available to the
-/// arrow keys, including several commands that share the same menu-bar title.
+/// Only the drawing is trimmed. Tab still reaches every original target,
+/// including several commands that share the same menu-bar title.
 struct TargetOutline {
     let box: CGRect
     let cutouts: [CGRect]
 
+    static func inset(_ rect: CGRect) -> CGRect {
+        let amount = min(2.5, (min(rect.width, rect.height) - 10) / 2)
+        return rect.insetBy(dx: amount, dy: amount)
+    }
+
     static func layout(_ rects: [CGRect], active: CGRect?) -> [TargetOutline] {
         // Inset neighbours so even touching rows have a gutter. Give small
         // controls (for example a button inside a card) first claim on the edge.
-        let boxes = rects.filter { $0.width >= 4 && $0.height >= 4 }.map { rect in
-            let inset = min(2.5, (min(rect.width, rect.height) - 10) / 2)
-            return rect.insetBy(dx: inset, dy: inset)
-        }.sorted { $0.width * $0.height < $1.width * $1.height }
+        let boxes = rects.filter { $0.width >= 4 && $0.height >= 4 }.map(inset)
+            .sorted { $0.width * $0.height < $1.width * $1.height }
         var reserved: [CGRect] = []
         var result: [TargetOutline] = []
         for box in boxes {
@@ -38,16 +41,62 @@ struct TargetOutline {
 struct Marks: View, Equatable {
     let rects: [CGRect]
     let active: CGRect?
+    let destinations: [Nav.Direction: CGRect]
     @Environment(\.colorSchemeContrast) private var contrast
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.rects == rhs.rects && lhs.active == rhs.active
+        lhs.rects == rhs.rects && lhs.active == rhs.active && lhs.destinations == rhs.destinations
+    }
+
+    /// Leave the glass on the pressed side, then bend toward the nearest
+    /// part of the destination. The mask trims the line at its rounded rim.
+    private func connector(from a: CGRect, to b: CGRect, toward direction: Nav.Direction) -> Path {
+        let dx: CGFloat = direction == .left ? -1 : direction == .right ? 1 : 0
+        let dy: CGFloat = direction == .up ? -1 : direction == .down ? 1 : 0
+        let start = CGPoint(x: a.midX + dx * a.width / 2, y: a.midY + dy * a.height / 2)
+        let reach = min(56, hypot(b.midX - start.x, b.midY - start.y) * 0.45)
+        let bend = CGPoint(x: start.x + dx * reach, y: start.y + dy * reach)
+        let inset = min(6, min(b.width, b.height) / 2)
+        let end = CGPoint(x: min(max(bend.x, b.minX + inset), b.maxX - inset),
+                          y: min(max(bend.y, b.minY + inset), b.maxY - inset))
+        var line = Path()
+        line.move(to: start)
+        line.addQuadCurve(to: end, control: bend)
+        return line
+    }
+
+    private func drawPreviews(in context: GraphicsContext, from source: CGRect) {
+        let blue = Color(red: 0.14, green: 0.58, blue: 1)
+        let glass = Path(roundedRect: source, cornerRadius: 12, style: .continuous)
+        var tinted: [CGRect] = []
+        for direction in Nav.Direction.allCases {
+            guard let destination = destinations[direction] else { continue }
+            let box = TargetOutline.inset(destination)
+            let path = Path(roundedRect: box, cornerRadius: min(10, min(box.width, box.height) / 2), style: .continuous)
+            if !tinted.contains(box) {
+                tinted.append(box)
+                context.fill(path, with: .color(blue.opacity(0.13)))
+                context.stroke(path, with: .color(blue.opacity(0.55)), lineWidth: 1.5)
+            }
+            guard !source.intersects(box) else { continue }
+            // Clip each link to its own endpoints so a row doesn't hide a
+            // second link leading to a button inside it.
+            var mask = glass
+            mask.addPath(path)
+            var layer = context
+            layer.clip(to: mask, options: .inverse)
+            let line = connector(from: source, to: box, toward: direction)
+            for (width, opacity) in [(11.0, 0.05), (7.0, 0.09), (4.0, 0.17), (1.5, 0.66)] {
+                layer.stroke(line, with: .color(blue.opacity(opacity)), lineWidth: width)
+            }
+        }
     }
 
     var body: some View {
         let outlines = TargetOutline.layout(rects, active: active)
         let strong = contrast == .increased
         Canvas { context, _ in
+            if let active, !destinations.isEmpty { drawPreviews(in: context, from: active) }
             // Back each dot with a darker one to keep it visible on light pages.
             let outer = StrokeStyle(lineWidth: strong ? 3.6 : 3, lineCap: .round, dash: [0.01, 5.75])
             let inner = StrokeStyle(lineWidth: strong ? 2.5 : 2, lineCap: .round, dash: [0.01, 5.75])
@@ -100,19 +149,44 @@ struct FocusHop {
     }
 }
 
+/// Stretch the leading rim while the opposite edge stays attached to the target.
+struct EdgeBump: Equatable {
+    let direction: Nav.Direction
+    let start = ProcessInfo.processInfo.systemUptime
+    static let duration: TimeInterval = 0.26
+
+    func frame(_ rect: CGRect, at time: TimeInterval) -> CGRect {
+        let t = (time - start) / Self.duration
+        guard t > 0, t < 1 else { return rect }
+        // A quick pull, followed by a longer, softer return.
+        let phase = t < 0.3 ? t / 0.3 : (1 - t) / 0.7
+        let pull = phase * phase * (3 - 2 * phase)
+        let horizontal = direction == .left || direction == .right
+        let length = horizontal ? rect.width : rect.height
+        let stretch = min(12, length * 0.24) * pull
+        let squeeze = min(2, (horizontal ? rect.height : rect.width) * 0.045) * pull
+        let shift = direction == .left || direction == .up ? -stretch / 2 : stretch / 2
+        return horizontal
+            ? rect.insetBy(dx: -stretch / 2, dy: squeeze).offsetBy(dx: shift, dy: 0)
+            : rect.insetBy(dx: squeeze, dy: -stretch / 2).offsetBy(dx: 0, dy: shift)
+    }
+}
+
 struct Highlight: View {
     let rect: CGRect
     /// Target bounds in global screen coordinates, before adding the rim.
     let sample: CGRect
     let pressing: Bool
+    let edgeBump: EdgeBump?
     @State private var hop: FocusHop?
+    @State private var bump: EdgeBump?
     @State private var tint = Color.white
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: hop == nil || reduceMotion)) { _ in
-            let frame = reduceMotion ? rect : hop?.frame(at: ProcessInfo.processInfo.systemUptime) ?? rect
-            SelectionGlass(pressing: pressing, tint: tint)
+        TimelineView(.animation(paused: (hop == nil && bump == nil) || reduceMotion)) { _ in
+            let frame = visibleFrame(at: ProcessInfo.processInfo.systemUptime, resting: rect)
+            SelectionGlass(pressing: pressing || (reduceMotion && bump != nil), tint: tint)
                 .overlay {
                     if !reduceMotion && !pressing {
                         Fizz(tint: tint).id(sample)
@@ -131,16 +205,32 @@ struct Highlight: View {
                 tint = hue.map { Color(hue: $0, saturation: 0.72, brightness: 1) } ?? .white
             }
         }
+        .onChange(of: edgeBump) { _, hit in
+            // Let the rim settle even when the OS is repeating the held arrow.
+            if bump?.direction != hit?.direction { bump = hit }
+        }
+        .task(id: bump?.start) {
+            guard bump != nil else { return }
+            try? await Task.sleep(for: .seconds(EdgeBump.duration))
+            if !Task.isCancelled { bump = nil }
+        }
         .onChange(of: rect) { old, new in
+            defer { bump = nil }
             guard !reduceMotion else { hop = nil; return }
             let now = ProcessInfo.processInfo.systemUptime
-            hop = FocusHop(from: hop?.frame(at: now) ?? old, to: new, start: now)
+            hop = FocusHop(from: visibleFrame(at: now, resting: old), to: new, start: now)
         }
         .task(id: hop?.start) {
             guard let hop else { return }
             try? await Task.sleep(for: .seconds(hop.duration))
             if !Task.isCancelled { self.hop = nil }
         }
+    }
+
+    private func visibleFrame(at time: TimeInterval, resting: CGRect) -> CGRect {
+        guard !reduceMotion else { return resting }
+        let frame = hop?.frame(at: time) ?? resting
+        return bump?.frame(frame, at: time) ?? frame
     }
 }
 

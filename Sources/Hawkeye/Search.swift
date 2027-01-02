@@ -38,6 +38,14 @@ struct Target {
     /// An element of a web page read by the Page Reader extension (no AX element): pressed by a
     /// click at its center, and followed after a scroll by asking the page where it went.
     var pageID: Int? = nil
+    /// Scope a Page Reader button ID to the document that issued it.
+    var buttonDocument: String? = nil
+
+    var canRepeatClick: Bool {
+        kind == .control && role == "AXButton" && window != nil
+            && (element != nil || (pageID != nil && buttonDocument != nil))
+    }
+
     /// For a scrolling box in a page: a point where the wheel reaches it rather than a box inside.
     var aim: CGPoint? = nil
     /// For a page element: where to click it, as a fraction of its frame (so it survives a
@@ -178,38 +186,75 @@ enum Match {
 enum Nav {
     enum Direction: Int, CaseIterable {
         case up, down, left, right
+
+        var opposite: Self {
+            switch self {
+            case .up: .down
+            case .down: .up
+            case .left: .right
+            case .right: .left
+            }
+        }
     }
 
-    /// Two diagonals through the source center bound each arrow's 90° sector.
-    /// A center on the boundary is reachable with either adjacent arrow.
+    /// On the movement axis the leading edge must clear the source by 30%
+    /// of the destination's size. Its trailing edge must also advance, so
+    /// a container spanning both source edges cannot become a neighbour.
+    static func distances(from: CGRect, _ direction: Direction, to candidate: CGRect)
+        -> (forward: CGFloat, offset: CGFloat)? {
+        guard !candidate.isEmpty else { return nil }
+        let beyond: CGFloat
+        switch direction {
+        case .left:
+            guard candidate.maxX < from.maxX else { return nil }
+            beyond = from.minX - candidate.minX
+        case .right:
+            guard candidate.minX > from.minX else { return nil }
+            beyond = candidate.maxX - from.maxX
+        case .up:
+            guard candidate.maxY < from.maxY else { return nil }
+            beyond = from.minY - candidate.minY
+        case .down:
+            guard candidate.minY > from.minY else { return nil }
+            beyond = candidate.maxY - from.maxY
+        }
+        let horizontal = direction == .left || direction == .right
+        guard beyond >= 0.3 * (horizontal ? candidate.width : candidate.height) else { return nil }
+        let dx = abs(candidate.midX - from.midX), dy = abs(candidate.midY - from.midY)
+        let (forward, offset) = horizontal ? (dx, dy) : (dy, dx)
+        // Outside the 90° sector, require a direct line between the controls.
+        // Check both centerlines so a wide tab and a narrow button below it
+        // can reach each other in either direction.
+        let span = horizontal ? max(from.height, candidate.height) : max(from.width, candidate.width)
+        guard offset <= forward || offset <= span / 2 else { return nil }
+        return (forward, offset)
+    }
+
     static func pick(from: CGRect, _ direction: Direction, among candidates: [CGRect]) -> Int? {
-        let center = CGPoint(x: from.midX, y: from.midY)
+        var aligned: (index: Int, forward: CGFloat)?
         var best: Int?
         var nearest = CGFloat.infinity
         var bestOffset = CGFloat.infinity
         for (index, candidate) in candidates.enumerated() {
-            // Skip the control itself and containers wrapped around it.
-            guard !candidate.contains(center) else { continue }
-            let dx = candidate.midX - center.x, dy = candidate.midY - center.y
-            let forward: CGFloat, offset: CGFloat
-            switch direction {
-            case .right: (forward, offset) = (dx, abs(dy))
-            case .left:  (forward, offset) = (-dx, abs(dy))
-            case .down:  (forward, offset) = (dy, abs(dx))
-            case .up:    (forward, offset) = (-dy, abs(dx))
+            guard let (forward, offset) = distances(from: from, direction, to: candidate) else { continue }
+            // Left/right share a Y center, up/down share an X center. Only the
+            // distance along that axis matters when several centers line up.
+            if offset == 0 {
+                if forward < (aligned?.forward ?? .infinity) { aligned = (index, forward) }
+                continue
             }
-            guard forward > 0, offset <= forward else { continue }
-            let distance = hypot(dx, dy)
+            guard aligned == nil else { continue }
+            let distance = hypot(forward, 0.8 * offset)
             if distance < nearest || (distance == nearest && offset < bestOffset) {
                 best = index
                 nearest = distance
                 bestOffset = offset
             }
         }
-        return best
+        return aligned?.index ?? best
     }
 
-    /// The window map and diagnostic output use exactly the same moves as the overlay.
+    /// The window map and diagnostics use the same sectors as click mode.
     static func links(_ frames: [CGRect]) -> [[Int?]] {
         frames.map { frame in Direction.allCases.map { pick(from: frame, $0, among: frames) } }
     }
@@ -908,9 +953,7 @@ final class Search {
 
     /// The front app's focused window, every visible control in it, and where to start moving
     /// from: its focused control if that is a small, visible one.
-    /// `following`: an element whose new frame is reported as `start` instead, after a scroll.
-    func frontControls(following: Target? = nil,
-                       done: @escaping (_ window: AXUIElement?, _ bounds: CGRect, _ start: CGRect?, _ items: [Target]) -> Void) {
+    func frontControls(done: @escaping (_ window: AXUIElement?, _ bounds: CGRect, _ start: CGRect?, _ items: [Target]) -> Void) {
         queue.async {
             let walker = Walker(query: "", everything: true)
             guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
@@ -920,12 +963,6 @@ final class Search {
             }
             walker.page = Self.snapshot(window)
             let items = walker.controls(window)
-            if let following {
-                let frame = following.pageID.map { id in items.first { $0.pageID == id }?.frame }
-                    ?? following.element.flatMap(Walker.frame)
-                DispatchQueue.main.async { done(window.element, window.frame, frame, items) }
-                return
-            }
             var start: CGRect?
             let app = AXUIElementCreateApplication(pid)
             if let focused = Walker.element(Walker.attribute(app, "AXFocusedUIElement")),
